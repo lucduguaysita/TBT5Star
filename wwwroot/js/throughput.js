@@ -29,8 +29,8 @@
         const digits = i === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2;
         return `${value.toFixed(digits)} ${units[i]}`;
     }
-    const fmtRate = v => (v == null || Number.isNaN(v) ? '—' : scaled(v, ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']));
-    const fmtBytes = v => (v == null ? '—' : scaled(v, ['B', 'KB', 'MB', 'GB', 'TB']));
+    const fmtRate = v => (v == null || Number.isNaN(v) ? '-' : scaled(v, ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']));
+    const fmtBytes = v => (v == null ? '-' : scaled(v, ['B', 'KB', 'MB', 'GB', 'TB']));
     const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     function niceMax(max) {
@@ -449,11 +449,11 @@ ${e.detail}`;
         }
         d.devices.forEach(s => { total += s.totalIn + s.totalOut; });
 
-        $('tp-tile-in').textContent = any ? fmtRate(inNow) : '—';
-        $('tp-tile-out').textContent = any ? fmtRate(outNow) : '—';
-        $('tp-tile-peak').textContent = d.devices.length ? fmtRate(peak) : '—';
+        $('tp-tile-in').textContent = any ? fmtRate(inNow) : '-';
+        $('tp-tile-out').textContent = any ? fmtRate(outNow) : '-';
+        $('tp-tile-peak').textContent = d.devices.length ? fmtRate(peak) : '-';
         $('tp-tile-peak-sub').textContent = peakAt ? `at ${fmtTime(peakAt)}, both directions` : 'both directions combined';
-        $('tp-tile-total').textContent = d.devices.length ? fmtBytes(total) : '—';
+        $('tp-tile-total').textContent = d.devices.length ? fmtBytes(total) : '-';
         $('tp-tile-total-sub').textContent = d.startedAt ? `since ${fmtTime(d.startedAt)}` : 'since monitoring started';
 
         $('tp-empty').hidden = d.devices.length > 0;

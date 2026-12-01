@@ -1,37 +1,59 @@
 # TBT5Star
 
 A Windows desktop app that shows what is plugged into your PC's USB, USB4 and Thunderbolt ports, how fast
-each link is, how much data is moving through it, and what goes wrong — storage resets, devices that fail
+each link is, how much data is moving through it, and what goes wrong: storage resets, devices that fail
 to start, drives that overheat or throttle.
 
 It is built for docks and fast external storage (Thunderbolt 5 / USB4 enclosures in particular), where the
 question is usually *"is this running as fast as it should, and if not, why?"*
 
+![The device list: controllers, hubs, docks and devices](docs/screenshots/devices.png)
+
 ## Features
 
-- **Devices** — every USB 1.x / 2.0 / 3.x controller and USB4 / Thunderbolt host router, and the tree of hubs,
+- **Devices**: every USB 1.x / 2.0 / 3.x controller and USB4 / Thunderbolt host router, and the tree of hubs,
   docks and devices behind each one, including PCIe devices tunneled over USB4 (an NVMe SSD in a Thunderbolt
   enclosure, a dock's own USB controller or network adapter). Devices that fail to start show Windows' problem
-  code in plain words ("not recognized — code 43").
-- **Topology** — a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
+  code in plain words ("not recognized, code 43").
+- **Topology**: a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
   (USB 1.x, 12 Mbit/s) to blue (above 20 Gbit/s); live read / write rates, drive temperature and throttling
   appear under each device. Drag to pan, scroll to zoom.
-- **Throughput** — live charts (last minute or last 5 minutes) for every measurable storage device and network
+- **Throughput**: live charts (last minute or last 5 minutes) for every measurable storage device and network
   adapter, and summed per dock / hub / controller, against the link's theoretical maximum.
-- **Drive temperature** — current temperature, coloured against the drive's own warning and critical limits.
-- **Thermal throttling** — for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures):
+- **Drive temperature**: current temperature, coloured against the drive's own warning and critical limits.
+- **Thermal throttling**: for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures),
   whether the drive is throttling right now, and its lifetime throttle counters.
-- **Events** — storage resets ("Reset to device, \Device\RaidPort1, was issued"), retried I/O, surprise removals
+- **Events**: storage resets ("Reset to device, \Device\RaidPort1, was issued"), retried I/O, surprise removals
   and other storage / USB warnings from the Windows System log (the last 7 days, then live), plus devices
   connecting, disconnecting and failing to start. Each event is matched to the drive and dock it concerns,
   raises a notice in the app, and is marked on that device's throughput chart at the moment it happened.
-- **Live refresh** — pages update by themselves when a device is plugged in or removed.
-- **Better names** — where Windows only says "Generic USB Hub" or "USB xHCI Compliant Host Controller", the
+- **Live refresh**: pages update by themselves when a device is plugged in or removed.
+- **Better names**: where Windows only says "Generic USB Hub" or "USB xHCI Compliant Host Controller", the
   chip or product is looked up in the public USB and PCI ID databases (e.g. *Intel JHL9580 Thunderbolt 5
   80/120G USB Controller [Barlow Ridge]*).
-- **Light and dark** — follows the Windows setting, or pick one from the menu bar.
+- **Light and dark**: follows the Windows setting, or pick one from the menu bar.
 
 Everything works **without administrator rights**.
+
+## Screenshots
+
+### Topology
+
+Lines coloured by link speed; the dashed line is a PCIe tunnel over USB4 to an NVMe SSD in a Thunderbolt 5 dock.
+
+![USB topology: a star diagram centred on the computer](docs/screenshots/topology.png)
+
+### Throughput
+
+Two NVMe SSDs in a Thunderbolt 5 dock, against their link maximum, with temperature and throttling state.
+
+![Throughput charts of two SSDs in a Thunderbolt 5 dock](docs/screenshots/throughput.png)
+
+### Events
+
+Surprise removals, duplicate disk identifiers and other storage / USB events, matched to the device and the path to it.
+
+![The device events page](docs/screenshots/events.png)
 
 ## Requirements
 
@@ -81,7 +103,7 @@ random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is r
 | Network throughput | The adapter's statistics |
 | Drive temperature | `IOCTL_STORAGE_QUERY_PROPERTY`, `StorageDeviceTemperatureProperty` |
 | Thermal throttling | The NVMe SMART / Health log (log page 02h) through `StorageDeviceProtocolSpecificProperty` |
-| Storage resets and errors | The Windows System log (`stornvme`, `storahci`, `disk`, `Ntfs`, USB drivers…) |
+| Storage resets and errors | The Windows System log (`stornvme`, `storahci`, `disk`, `Ntfs`, USB drivers...) |
 | Matching an event to a drive | Each disk's number and storage adapter (`IOCTL_STORAGE_GET_DEVICE_NUMBER`, `IOCTL_SCSI_GET_ADDRESS`, `ScsiN:` → `\Device\RaidPortN`) |
 | Plug / unplug | `CM_Register_Notification` |
 | Chip and product names | `usb.ids` and `pci.ids`, embedded in the app |
@@ -94,7 +116,8 @@ being safely removed.
 - A USB drive reports its temperature only when its enclosure's bridge chip passes it through; throttling is
   only visible for NVMe drives Windows talks to directly (USB4 / Thunderbolt enclosures, not 10 / 20 Gbit/s USB
   enclosures).
-- Some System log events name neither a disk nor an adapter, and are listed as *not matched*.
+- Some System log events name neither a disk nor an adapter, or a disk that has since been unplugged, and are
+  listed as *not matched*.
 - "USB device not recognized" is not written to the System log; it is caught only while TBT5Star is running.
 
 ## Project layout
@@ -109,11 +132,16 @@ being safely removed.
 | `DeviceWatcher.cs`, `DeviceLog.cs`, `LiveEvents.cs` | Plug / unplug detection, the event log, live updates to the pages |
 | `HardwareIds.cs`, `Resources/` | Name lookups in `usb.ids` / `pci.ids` |
 | `Pages/`, `wwwroot/` | The pages, scripts and styles |
+| `docs/screenshots/` | The pictures in this README |
 
-## Credits
+## License
 
-- [`pci.ids`](https://pci-ids.ucw.cz/) — the PCI ID Project, used under the 3-clause BSD license.
-- [`usb.ids`](http://www.linux-usb.org/usb-ids.html) — the Linux USB ID repository, maintained by Stephen J. Gowdy.
-- [Bootstrap](https://getbootstrap.com/) and [jQuery](https://jquery.com/), MIT license.
+TBT5Star is released under the [MIT License](LICENSE). © 2026 LD
 
-© 2026 LD
+Third-party parts keep their own licenses:
+
+- [`pci.ids`](https://pci-ids.ucw.cz/): the PCI ID Project, used under the 3-clause BSD license.
+- [`usb.ids`](http://www.linux-usb.org/usb-ids.html): the Linux USB ID repository, maintained by Stephen J. Gowdy.
+- [Bootstrap](https://getbootstrap.com/), [jQuery](https://jquery.com/) and jQuery Validation: MIT license
+  (their license files are in `wwwroot/lib`).
+- [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2): Microsoft's WebView2 SDK license.

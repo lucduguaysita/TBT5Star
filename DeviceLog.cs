@@ -101,7 +101,7 @@ namespace TBT5Star
         public void Simulate()
         {
             Known? device = _snapshot.Devices.Values.FirstOrDefault(d => d.PathIds.Count > 1);
-            Add("warning", "Storage reset — the drive stopped answering", device,
+            Add("warning", "Storage reset: the drive stopped answering", device,
                 @"Reset to device, \Device\RaidPort9, was issued. (simulated)", "Debug simulation · stornvme 129", DateTimeOffset.Now);
         }
 #endif
@@ -247,9 +247,10 @@ namespace TBT5Star
         // Known events get a plain-words title; the rest are named after their driver.
         private static (string Title, string? Severity) TitleFor(string provider, int id) => (provider.ToLowerInvariant(), id) switch
         {
-            (_, 129) => ("Storage reset — the drive stopped answering", "warning"),
+            (_, 129) => ("Storage reset: the drive stopped answering", "warning"),
             ("disk", 153) => ("I/O retried", "warning"),
             ("disk", 157) => ("Disk surprise-removed", "error"),
+            ("disk", 158) => ("Duplicate disk identifier", "warning"),
             ("disk", 7) => ("Bad block", "error"),
             ("disk", 11) => ("Controller error", "error"),
             ("disk", 51) => ("Paging I/O error", "error"),
