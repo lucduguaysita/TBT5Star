@@ -134,6 +134,11 @@ being safely removed.
 | `Pages/`, `wwwroot/` | The pages, scripts and styles |
 | `docs/screenshots/` | The pictures in this README |
 
+## Contributing
+
+Bug reports from other docks and enclosures, and pull requests, are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+To report a security problem privately, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 TBT5Star is released under the [MIT License](LICENSE). © 2026 LD
