@@ -17,6 +17,9 @@ namespace TBT5Star
             public required string Service { get; init; }
             public required uint RemovalPolicy { get; init; }
 
+            /// <summary>Windows' problem code ("Code 43" in Device Manager); 0 when the device works.</summary>
+            public uint Problem { get; init; }
+
             /// <summary>USB devices: the parent hub's port number. 0 otherwise.</summary>
             public uint Address { get; init; }
 
@@ -98,10 +101,11 @@ namespace TBT5Star
                 .Where(x => x.Generation is not null)
                 .Select(x => new UsbController(
                     x.Generation!.Value,
-                    x.Node.Name,
+                    DisplayName(x.Node),
                     x.Node.Id,
                     IsTunneled(x.Node),
-                    VisibleChildren(x.Node)))
+                    VisibleChildren(x.Node),
+                    LookedUp(x.Node)))
                 .OrderByDescending(c => c.Generation)
                 .ThenBy(c => c.IsTunneled)
                 .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
@@ -273,8 +277,14 @@ namespace TBT5Star
             DeviceCategory category = DeviceClassifier.Guess(
                 n.Name, n.Class, n.Service, GenerationOf(n) is not null, roles);
 
-            return new UsbDevice(kind, n.Name, n.Id, [.. roles], children, category, meters, LinkOf(n));
+            return new UsbDevice(kind, DisplayName(n), n.Id, [.. roles], children, category, meters, LinkOf(n), LookedUp(n), (int)n.Problem);
         }
+
+        // What to call a device on screen: Windows' name, unless it's a generic one ("Generic USB Hub") and the
+        // ID databases know the chip or product. Only for display: the heuristics keep using Windows' name.
+        private static string DisplayName(Node n) => HardwareIds.Describe(n.Id, n.Name);
+
+        private static string? LookedUp(Node n) => DisplayName(n) == n.Name ? null : n.Name;
 
         // The link this node is connected with, when Windows says (see LinkSpeeds).
         private static LinkSpeed? LinkOf(Node n)
@@ -395,6 +405,7 @@ namespace TBT5Star
                     Class = cls,
                     Service = GetString(inst, NativeMethods.Service),
                     RemovalPolicy = GetUInt32(inst, NativeMethods.RemovalPolicy),
+                    Problem = GetUInt32(inst, NativeMethods.ProblemCode),
                     Driver = string.Equals(cls, "Net", StringComparison.OrdinalIgnoreCase)
                         ? GetString(inst, NativeMethods.Driver)
                         : string.Empty,
@@ -466,6 +477,7 @@ namespace TBT5Star
             public static readonly DevPropKey Class = new(DeviceFmtid, 9);
             public static readonly DevPropKey RemovalPolicy = new(DeviceFmtid, 33);
             public static readonly DevPropKey Driver = new(DeviceFmtid, 11);
+            public static readonly DevPropKey ProblemCode = new(new Guid("4340a6c5-93fa-4706-972c-7b648008a5a7"), 3);
             public static readonly DevPropKey InstanceId = new(new Guid("78c34fc8-104a-4aca-9ea4-524d52996e57"), 256);
             public static readonly DevPropKey BusReportedDeviceDesc = new(new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), 4);
 

@@ -27,7 +27,11 @@ namespace TBT5Star
         long TotalOut,
         double? LinkBytesPerSecond,
         string? LinkLabel,
-        double? Operations);
+        double? Operations,
+        double? TemperatureCelsius = null,
+        double? WarningCelsius = null,
+        double? CriticalCelsius = null,
+        DriveThrottle? Throttle = null);
 
     public sealed record UnmeasuredDevice(string Label, string Icon);
 
@@ -46,7 +50,7 @@ namespace TBT5Star
     /// the last five minutes. It only runs while someone is looking (a request in the last 30 s),
     /// and re-reads the device tree every few seconds to follow plugs and unplugs.
     /// </summary>
-    public sealed class ThroughputMonitor(TBT5StarCollector collector, ILogger<ThroughputMonitor> logger) : BackgroundService
+    public sealed class ThroughputMonitor(TBT5StarCollector collector, DeviceWatcher watcher, ILogger<ThroughputMonitor> logger) : BackgroundService
     {
         public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
         private const int Capacity = 300;                       // 5 minutes at 1 sample/s
@@ -62,12 +66,22 @@ namespace TBT5Star
         private readonly Dictionary<string, Track> _tracks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, MeterReading> _last = new(StringComparer.OrdinalIgnoreCase);
 
+        // Drive temperatures change slowly, and reading one asks the drive itself: every few seconds is plenty.
+        private static readonly TimeSpan TemperatureEvery = TimeSpan.FromSeconds(5);
+        private readonly Dictionary<string, (DriveTemperature? Value, TimeSpan ReadAt)> _temperatures = new(StringComparer.OrdinalIgnoreCase);
+
+        // NVMe thermal counters per disk, read with the temperature: the previous reading, and when they last went up.
+        // A drive is "throttling now" while its counters keep going up, and for a little while after.
+        private static readonly TimeSpan ThrottleHold = TimeSpan.FromSeconds(15);
+        private readonly Dictionary<string, (NvmeThermalLog? Log, TimeSpan ReadAt, TimeSpan? RoseAt)> _thermal = new(StringComparer.OrdinalIgnoreCase);
+
         private List<(TopologyNode Node, IReadOnlyList<TopologyNode> Path)> _metered = [];
         private List<UnmeasuredDevice> _unmeasured = [];
         private string? _error;
         private long _startedAt;
         private TimeSpan _lastSample;
         private TimeSpan? _lastScan;
+        private volatile bool _rescanRequested;
         private long _lastRequestTicks = long.MinValue;
 
         private bool IsWatched => Environment.TickCount64 - Interlocked.Read(ref _lastRequestTicks) < IdleAfter.TotalMilliseconds;
@@ -97,6 +111,11 @@ namespace TBT5Star
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            // A device came or went: pick it up on the next sample rather than at the next periodic rescan.
+            Action rescanSoon = () => _rescanRequested = true;
+            watcher.Changed += rescanSoon;
+            using var unsubscribe = stoppingToken.Register(() => watcher.Changed -= rescanSoon);
+
             using PeriodicTimer timer = new(Interval);
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
@@ -108,8 +127,9 @@ namespace TBT5Star
 
                 try
                 {
-                    if (_lastScan is not { } scanned || _clock.Elapsed - scanned >= RescanEvery)
+                    if (_rescanRequested || _lastScan is not { } scanned || _clock.Elapsed - scanned >= RescanEvery)
                     {
+                        _rescanRequested = false;
                         Rescan();
                     }
 
@@ -134,6 +154,8 @@ namespace TBT5Star
                 _times.Clear();
                 _tracks.Clear();
                 _last.Clear();
+                _temperatures.Clear();
+                _thermal.Clear();
                 _metered = [];
                 _unmeasured = [];
                 _lastScan = null;
@@ -216,6 +238,8 @@ namespace TBT5Star
 
                     double inRate = 0, outRate = 0, opsRate = 0, link = 0;
                     bool hasRate = false, readable = false;
+                    DriveTemperature? hottest = null;
+                    DriveThrottle? throttle = null;
 
                     foreach (MeterSource meter in node.Meters)
                     {
@@ -248,6 +272,22 @@ namespace TBT5Star
                         }
 
                         _last[meter.Key] = reading;
+
+                        if (meter.Kind == MeterKind.Disk && TemperatureOf(meter.Key, now) is { } t
+                            && (hottest is null || t.Celsius > hottest.Value.Celsius))
+                        {
+                            hottest = t;
+                        }
+
+                        if (meter.Kind == MeterKind.Disk && ThrottleOf(meter.Key, now) is { } th)
+                        {
+                            throttle = throttle is null ? th : new DriveThrottle(
+                                throttle.Now || th.Now,
+                                throttle.LightCount + th.LightCount, throttle.LightSeconds + th.LightSeconds,
+                                throttle.HeavyCount + th.HeavyCount, throttle.HeavySeconds + th.HeavySeconds,
+                                Math.Max(throttle.MinutesAboveWarning, th.MinutesAboveWarning),
+                                Math.Max(throttle.MinutesAboveCritical, th.MinutesAboveCritical));
+                        }
                     }
 
                     if (!readable)
@@ -268,6 +308,8 @@ namespace TBT5Star
                         track.LinkLabel = node.Link?.Label;
                     }
                     track.Operations = hasRate ? Math.Round(opsRate, 1) : null;
+                    track.Temperature = hottest;
+                    track.Throttle = throttle;
                     track.In.Add(hasRate ? Math.Round(inRate) : null);
                     track.Out.Add(hasRate ? Math.Round(outRate) : null);
                     sampled.Add(track);
@@ -278,6 +320,8 @@ namespace TBT5Star
                 {
                     track.Present = false;
                     track.Operations = null;
+                    track.Temperature = null;
+                    track.Throttle = null;
                     track.In.Add(null);
                     track.Out.Add(null);
                 }
@@ -298,6 +342,42 @@ namespace TBT5Star
                     _tracks.Remove(id);
                 }
             }
+        }
+
+        private DriveTemperature? TemperatureOf(string diskInterface, TimeSpan now)
+        {
+            if (_temperatures.TryGetValue(diskInterface, out var cached) && now - cached.ReadAt < TemperatureEvery)
+            {
+                return cached.Value;
+            }
+
+            DriveTemperature? value = ThroughputProbes.ReadTemperature(diskInterface);
+            _temperatures[diskInterface] = (value, now);
+            return value;
+        }
+
+        private DriveThrottle? ThrottleOf(string diskInterface, TimeSpan now)
+        {
+            _thermal.TryGetValue(diskInterface, out var state);
+            if (state.ReadAt == default || now - state.ReadAt >= TemperatureEvery)
+            {
+                NvmeThermalLog? log = ThroughputProbes.ReadNvmeThermalLog(diskInterface);
+                bool rose = log is { } l && state.Log is { } p
+                    && (l.LightCount > p.LightCount || l.HeavyCount > p.HeavyCount
+                        || l.LightSeconds > p.LightSeconds || l.HeavySeconds > p.HeavySeconds);
+                state = (log, now, rose ? now : state.RoseAt);
+                _thermal[diskInterface] = state;
+            }
+
+            if (state.Log is not { } current)
+            {
+                return null;
+            }
+
+            return new DriveThrottle(
+                state.RoseAt is { } rose2 && now - rose2 < ThrottleHold,
+                current.LightCount, current.LightSeconds, current.HeavyCount, current.HeavySeconds,
+                current.MinutesAboveWarning, current.MinutesAboveCritical);
         }
 
         private Track TrackFor(TopologyNode node, IReadOnlyList<TopologyNode> path)
@@ -382,10 +462,13 @@ namespace TBT5Star
             public double? LinkBytesPerSecond { get; set; }
             public string? LinkLabel { get; set; }
             public double? Operations { get; set; }
+            public DriveTemperature? Temperature { get; set; }
+            public DriveThrottle? Throttle { get; set; }
 
             public ThroughputSeries ToSeries() => new(
                 Id, Label, Icon, Gen, Kind, Path, Present, 1, [.. In], [.. Out], TotalIn, TotalOut,
-                LinkBytesPerSecond, LinkLabel, Operations);
+                LinkBytesPerSecond, LinkLabel, Operations,
+                Temperature?.Celsius, Temperature?.WarningCelsius, Temperature?.CriticalCelsius, Throttle);
         }
 
         private sealed class GroupSum(TopologyNode node, IReadOnlyList<TopologyNode> path, int length)

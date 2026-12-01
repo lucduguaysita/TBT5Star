@@ -96,8 +96,12 @@
         const iconHolder = el('span', 'd-inline-flex');
         const label = el('span', 'fw-semibold');
         const path = el('span', 'small text-body-secondary');
-        const badge = el('span', 'badge ms-auto');
-        header.append(iconHolder, label, path, badge);
+        const throttle = el('span', 'badge tb5-throttle ms-auto', 'Throttling');
+        throttle.hidden = true;
+        const temp = el('span', 'badge tp-temp');
+        temp.hidden = true;
+        const badge = el('span', 'badge');
+        header.append(iconHolder, label, path, throttle, temp, badge);
 
         const body = el('div', 'card-body');
         const row = el('div', 'row g-3');
@@ -116,7 +120,7 @@
         body.append(row);
         card.append(header, body);
 
-        const c = { card, iconHolder, label, path, badge, legend, chart, tooltip, table, iconId: null, kind: null };
+        const c = { card, iconHolder, label, path, throttle, temp, badge, legend, chart, tooltip, table, iconId: null, kind: null };
         wireHover(c, series.id);
         return c;
     }
@@ -132,7 +136,18 @@
             s.covers?.length ? `includes ${s.covers.join(' › ')}` : '',
         ].filter(Boolean).join(' · ');
         c.card.classList.toggle('tp-absent', !s.present);
-        c.badge.className = `badge ms-auto ${s.present ? 'bg-body-tertiary text-body border' : 'text-bg-secondary'}`;
+        // Badges on the right, first one pushed there: throttling, temperature, kind.
+        const throttling = window.tb5Throttle?.(s);
+        c.throttle.hidden = !throttling?.now;
+        c.throttle.title = throttling?.summary ?? '';
+        const heat = window.tb5Heat?.(s);
+        c.temp.hidden = !heat;
+        if (heat) {
+            c.temp.textContent = heat.text;
+            c.temp.className = `badge tp-temp ${c.throttle.hidden ? 'ms-auto ' : ''}${heat.className}`;
+            c.temp.title = heat.title;
+        }
+        c.badge.className = `badge ${c.temp.hidden && c.throttle.hidden ? 'ms-auto ' : ''}${s.present ? 'bg-body-tertiary text-body border' : 'text-bg-secondary'}`;
         c.badge.textContent = !s.present ? 'unplugged'
             : s.kind === 'group' ? `${s.deviceCount} measured device${s.deviceCount === 1 ? '' : 's'}`
             : s.kind === 'disk' ? 'storage' : s.kind === 'network' ? 'network' : 'storage + network';
@@ -190,6 +205,14 @@
             const use = Math.max(sin.now, sout.now ?? 0) / s.linkBytesPerSecond;
             addWideRow(tbody, 'Link use', `${(use * 100).toFixed(use < 0.1 ? 1 : 0)}% of ${fmtRate(s.linkBytesPerSecond)}`);
         }
+        const heat = window.tb5Heat?.(s);
+        if (heat) {
+            addWideRow(tbody, 'Temperature', heat.title);
+        }
+        const throttling = window.tb5Throttle?.(s);
+        if (throttling) {
+            addWideRow(tbody, 'Thermal throttling', throttling.summary);
+        }
         if (s.linkLabel) {
             addWideRow(tbody, 'Link', s.linkLabel);
         }
@@ -206,6 +229,21 @@
         const td = el('td', 'text-end', value);
         td.colSpan = 2;
         tr.append(el('th', 'fw-normal text-body-secondary', name), td);
+    }
+
+    // ---------- device log: problems to mark on the charts ----------
+
+    let problems = [];
+    addEventListener('DOMContentLoaded', () => {   // site.js (tb5Log) loads after this script
+        const log = window.tb5Log;
+        if (!log) { return; }
+        const keep = e => log.isProblem(e) && e.pathIds?.length;
+        log.all().then(list => { problems = list.filter(keep).map(e => ({ ...e, at: Date.parse(e.time) })); });
+        log.onEntry(e => { if (keep(e)) { problems.push({ ...e, at: Date.parse(e.time) }); } });
+    });
+
+    function problemsFor(s, range) {
+        return problems.filter(e => e.at >= range.start && e.at <= range.end && e.pathIds.includes(s.id));
     }
 
     // ---------- chart ----------
@@ -237,6 +275,18 @@
             svgEl('line', { x1: MARGIN.left, x2: width - MARGIN.right, y1: y(v), y2: y(v), class: k === 0 ? 'tp-axis' : 'tp-grid' }, svg);
             svgEl('text', { x: MARGIN.left - 8, y: y(v) + 4, class: 'tp-tick', 'text-anchor': 'end' }, svg).textContent = fmtRate(v);
         }
+        // Problems from the device log (resets, I/O errors...) on this device or behind this dock / hub: a red
+        // marker at the moment it happened, with what happened in its tooltip.
+        for (const e of problemsFor(s, range)) {
+            const px = x(e.at);
+            const g = svgEl('g', { class: `tp-event tp-event-${e.severity}` }, svg);
+            svgEl('line', { x1: px, x2: px, y1: MARGIN.top, y2: height - MARGIN.bottom, class: 'tp-event-line' }, g);
+            svgEl('path', { d: `M${px - 5},${MARGIN.top - 1}h10l-5,7z`, class: 'tp-event-mark' }, g);
+            svgEl('title', {}, g).textContent =
+                `${new Date(e.at).toLocaleTimeString()} · ${e.title}${e.device && e.deviceId !== s.id ? ` (${e.device})` : ''}
+${e.detail}`;
+        }
+
         // Theoretical maximum: a flat dashed reference line, labelled with what the link is.
         if (link) {
             svgEl('line', { x1: MARGIN.left, x2: width - MARGIN.right, y1: y(link), y2: y(link), class: 'tp-max-line' }, svg);

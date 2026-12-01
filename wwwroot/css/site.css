@@ -29,6 +29,15 @@ html {
   --topo-host-fill: #212529;
   --topo-host-ink: #fff;
 
+  /* Topology lines by link speed: solid RGB, red (slowest) to blue (fastest). */
+  --link-speed-0: #ff0000;      /* up to 12 Mbit/s   (USB 1.x) */
+  --link-speed-1: #ff8000;      /* up to 480 Mbit/s  (USB 2.0) */
+  --link-speed-2: #e6b800;      /* up to 5 Gbit/s    (USB 3.2 Gen 1) */
+  --link-speed-3: #00c000;      /* up to 10 Gbit/s   (USB 3.2 Gen 2, PCIe 3.0 ×1) */
+  --link-speed-4: #00a0ff;      /* up to 20 Gbit/s   (USB 3.2 Gen 2×2) */
+  --link-speed-5: #0000ff;      /* faster: USB4 / Thunderbolt, PCIe ×4 */
+  --link-speed-unknown: #999999;
+
   /* Throughput charts: categorical slots 1 (blue) and 2 (orange) of the dataviz reference palette. */
   --series-in: #257de0;
   --series-out: #f47230;
@@ -47,6 +56,9 @@ html {
   --usb-gen-ink: #16191c;
   --topo-host-fill: #e9ecef;
   --topo-host-ink: #16191c;
+
+  --link-speed-2: #ffd000;      /* yellow and blue lifted so they read on a dark background */
+  --link-speed-5: #4060ff;
 
   --series-in: #338ced;
   --series-out: #e76624;
@@ -135,11 +147,12 @@ body {
 
 .topo-legend { display: inline-flex; align-items: center; gap: 0.35rem; }
 .topo-legend i { display: inline-block; width: 1.4rem; height: 4px; border-radius: 2px; }
-.topo-legend i.dashed { background: repeating-linear-gradient(90deg, var(--usb-gen-4) 0 5px, transparent 5px 9px); }
+.topo-legend i.dashed { background: repeating-linear-gradient(90deg, var(--bs-secondary-color) 0 5px, transparent 5px 9px); }
+.topo-legend i.dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; }
 
 .topo-ring { fill: none; stroke: var(--bs-border-color); stroke-dasharray: 2 6; }
 
-.topo-edge { fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.75; }
+.topo-edge { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .topo-edge.trunk { stroke-width: 3.5; }
 .topo-edge.tunneled { stroke-dasharray: 7 5; }
 
@@ -148,7 +161,14 @@ body {
 .topo-gen-2 { --gen: var(--usb-gen-2); }
 .topo-gen-3 { --gen: var(--usb-gen-3); }
 .topo-gen-4 { --gen: var(--usb-gen-4); }
-.topo-edge { stroke: var(--gen); }
+.topo-speed-0 { --speed: var(--link-speed-0); }
+.topo-speed-1 { --speed: var(--link-speed-1); }
+.topo-speed-2 { --speed: var(--link-speed-2); }
+.topo-speed-3 { --speed: var(--link-speed-3); }
+.topo-speed-4 { --speed: var(--link-speed-4); }
+.topo-speed-5 { --speed: var(--link-speed-5); }
+.topo-speed-unknown { --speed: var(--link-speed-unknown); }
+.topo-edge { stroke: var(--speed); }
 
 .topo-node { outline: none; }
 .topo-disc { fill: var(--bs-body-bg); stroke: var(--gen); stroke-width: 2.5; }
@@ -273,3 +293,46 @@ body {
 /* Live rates on the topology */
 .topo-rate { font-size: 10.5px; text-anchor: middle; fill: var(--bs-body-color); font-variant-numeric: tabular-nums;
   paint-order: stroke; stroke: var(--bs-body-bg); stroke-width: 3px; stroke-linejoin: round; }
+
+/* "USB devices changed" notice after a live refresh. */
+.tb5-toast {
+  position: fixed; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); z-index: 1080;
+  padding: 0.5rem 0.9rem; border-radius: 0.5rem; font-size: 0.875rem;
+  background: var(--bs-emphasis-color); color: var(--bs-body-bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+  opacity: 0; transform: translateY(0.5rem); transition: opacity .2s, transform .2s; pointer-events: none;
+}
+.tb5-toast.show { opacity: 0.92; transform: none; }
+
+/* Drive temperature, against the drive's own warning / critical limits. */
+.badge.tb5-heat-ok { background: var(--bs-tertiary-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); }
+.badge.tb5-heat-warning { background: #ff8000; color: #000; }
+.badge.tb5-heat-critical { background: #ff0000; color: #fff; }
+.topo-temp { font-size: 10.5px; text-anchor: middle; fill: var(--bs-body-color); font-variant-numeric: tabular-nums; }
+.topo-temp.tb5-heat-warning { fill: #ff8000; font-weight: 600; }
+.topo-temp.tb5-heat-critical { fill: #ff0000; font-weight: 700; }
+
+/* Drive throttling itself to cool down. */
+.badge.tb5-throttle { background: #ff0000; color: #fff; }
+
+/* Problem notice: red, clickable (opens Events). */
+.tb5-toast.problem { background: #d10000; color: #fff; pointer-events: auto; text-decoration: none; cursor: pointer; }
+.tb5-toast.problem:hover { text-decoration: underline; }
+
+/* Problems marked on the throughput charts. */
+.tp-event-line { stroke-width: 1.5; stroke-dasharray: 3 3; }
+.tp-event-warning .tp-event-line { stroke: #ff8000; }
+.tp-event-warning .tp-event-mark { fill: #ff8000; }
+.tp-event-error .tp-event-line { stroke: #ff0000; }
+.tp-event-error .tp-event-mark { fill: #ff0000; }
+.tp-event { cursor: help; }
+.tp-event-line { pointer-events: stroke; }
+
+/* Events page. */
+.ev-table td { vertical-align: top; }
+.ev-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ev-detail { color: var(--bs-secondary-color); font-size: 0.85em; }
+.ev-row-error { --bs-table-bg: rgba(255, 0, 0, .08); }
+.ev-row-warning { --bs-table-bg: rgba(255, 128, 0, .08); }
+.ev-new { animation: ev-flash 2s ease-out; }
+@keyframes ev-flash { from { background: rgba(255, 200, 0, .35); } }
+@media (prefers-reduced-motion: reduce) { .ev-new { animation: none; } }

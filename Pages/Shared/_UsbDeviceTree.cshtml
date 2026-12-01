@@ -6,10 +6,14 @@
         @foreach (var device in Model)
         {
             <li>
-                <span class="usb-node" title="@device.InstanceId">
+                <span class="usb-node" title="@(device.WindowsName is null ? "" : $"Windows: {device.WindowsName}\n")@device.InstanceId">
                     <svg class="usb-icon" aria-hidden="true"><use href="#@device.Category.IconId()"></use></svg>
                     <span class="usb-kind">@device.Kind</span>
                     <span class="usb-name">@device.Name</span>
+                    @if (device.Problem != 0)
+                    {
+                        <span class="badge text-bg-danger" title="@TBT5Star.DeviceProblems.Describe(device.Problem)">not working · code @device.Problem</span>
+                    }
                     @foreach (var role in device.Roles)
                     {
                         <span class="badge rounded-pill bg-body-tertiary text-body border usb-role">@role</span>

@@ -16,7 +16,7 @@
     const canvas = document.getElementById('topology');
     if (!dataEl || !canvas) { return; }
 
-    const data = JSON.parse(dataEl.textContent);
+    let data = JSON.parse(dataEl.textContent);
     const showEmpty = document.getElementById('topo-show-empty');
     let scale = null;   // px per layout unit; null = fit to the window
     let center = null;  // layout point shown in the middle of the canvas; null = middle of the drawing
@@ -51,6 +51,17 @@
             place(c, a, a + span, step);
             a += span;
         }
+    }
+
+    // Line colour: the speed of the link into the child, red (slowest) to blue (fastest).
+    // Tier upper bounds in bit/s; must match the topo-speed-N colours and the legend on the page.
+    const SPEED_TIERS = [12e6, 480e6, 5e9, 10e9, 20e9, Infinity];
+    // A controller's own link isn't measured: use what its generation can do.
+    const GEN_SPEED = { 1: 12e6, 2: 480e6, 3: 5e9, 4: 40e9 };
+    function speedTier(n) {
+        const bits = n.linkBits ?? GEN_SPEED[n.gen];
+        if (!bits) { return 'unknown'; }
+        return SPEED_TIERS.findIndex(max => bits <= max * 1.01);
     }
 
     function all(n, into = []) {
@@ -123,7 +134,7 @@
             for (const c of n.children) {
                 el('path', {
                     d: spoke(n, c),
-                    class: `topo-edge topo-gen-${c.gen}${c.tunneled ? ' tunneled' : ''}${n.depth === 0 ? ' trunk' : ''}`,
+                    class: `topo-edge topo-speed-${speedTier(c)}${c.tunneled ? ' tunneled' : ''}${n.depth === 0 ? ' trunk' : ''}`,
                 }, edges);
             }
         }
@@ -177,6 +188,15 @@
         canvas.querySelectorAll('.topo-node').forEach(g => {
             const rate = rates.get(g.dataset.id);
             let text = g.querySelector('.topo-rate');
+            let temp = g.querySelector('.topo-temp');
+            const throttlingNow = rate?.throttling?.now;
+            if (!rate?.heat && !throttlingNow) { temp?.remove(); }
+            else {
+                if (!temp) { temp = el('text', { y: Number(g.dataset.rateY) + 13 }, g); }
+                const level = throttlingNow ? 'tb5-heat-critical' : rate.heat.className;
+                temp.setAttribute('class', `topo-temp ${level}`);
+                temp.textContent = [rate.heat?.text, throttlingNow ? 'THROTTLING' : null].filter(Boolean).join(' · ');
+            }
             if (!rate) { text?.remove(); return; }
             if (!text) {
                 text = el('text', { y: g.dataset.rateY, class: 'topo-rate' }, g);
@@ -194,7 +214,7 @@
                 const d = await res.json();
                 rates = new Map();
                 for (const s of [...d.devices, ...d.groups]) {
-                    if (s.present) { rates.set(s.id, { in: latest(s.in), out: latest(s.out) }); }
+                    if (s.present) { rates.set(s.id, { in: latest(s.in), out: latest(s.out), heat: window.tb5Heat?.(s), throttling: window.tb5Throttle?.(s) }); }
                 }
                 showRates();
             }
@@ -209,12 +229,17 @@
         return Math.min(1.2, w / bounds.width, h / bounds.height);
     }
 
-    // Size the window to the drawing at fit zoom (so it doesn't leave a big empty box),
-    // within 320px .. 72% of the screen height.
+    // Fill the window down to the help line and the footer, so the whole page shows without scrolling
+    // and the drawing gets all the room there is (at least 320px).
     function sizeCanvas() {
-        const w = canvas.clientWidth;
-        const s = Math.min(1.2, w / bounds.width);
-        canvas.style.height = `${Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, bounds.height * s)))}px`;
+        const top = canvas.getBoundingClientRect().top + window.scrollY;
+        const help = canvas.nextElementSibling;
+        const helpStyle = help ? getComputedStyle(help) : null;
+        const helpHeight = help ? help.offsetHeight + parseFloat(helpStyle.marginTop) + parseFloat(helpStyle.marginBottom) : 0;
+        const body = getComputedStyle(document.body);
+        const main = getComputedStyle(canvas.closest('main') || document.body);
+        const below = helpHeight + parseFloat(main.paddingBottom) + parseFloat(body.marginBottom) + 2;
+        canvas.style.height = `${Math.round(Math.max(320, window.innerHeight - top - below))}px`;
     }
 
     function applyScale() {
@@ -278,19 +303,36 @@
 
     // The switch only matters when some controller has nothing plugged in: say how many, and grey it
     // out when there are none (otherwise it looks broken on a PC where every port is in use).
-    const emptyCount = (data.children || []).filter(c => !c.children || c.children.length === 0).length;
-    const emptyLabel = document.querySelector('label[for="topo-show-empty"]');
-    if (emptyLabel) {
-        emptyLabel.textContent = `Show empty controllers (${emptyCount})`;
+    function updateEmptySwitch() {
+        const emptyCount = (data.children || []).filter(c => !c.children || c.children.length === 0).length;
+        const emptyLabel = document.querySelector('label[for="topo-show-empty"]');
+        if (emptyLabel) {
+            emptyLabel.textContent = `Show empty controllers (${emptyCount})`;
+        }
+        showEmpty.disabled = emptyCount === 0;
+        const box = showEmpty.closest('.form-check');
+        if (emptyCount === 0) { box?.setAttribute('title', 'Every USB controller has something connected'); }
+        else { box?.removeAttribute('title'); }
     }
-    if (emptyCount === 0) {
-        showEmpty.disabled = true;
-        showEmpty.closest('.form-check')?.setAttribute('title', 'Every USB controller has something connected');
-    }
+
+    // A device arrived or left: redraw from a fresh snapshot, keeping the zoom and position.
+    // (site.js, which defines tb5Devices, loads after this script.)
+    addEventListener('DOMContentLoaded', () => window.tb5Devices?.onChange(async () => {
+        const res = await fetch('?handler=Data', { cache: 'no-store' });
+        if (!res.ok) { return; }
+        const fresh = await res.json();
+        if (fresh.error || !fresh.topology) { location.reload(); return; }
+        data = fresh.topology;
+        const time = document.getElementById('topo-snapshot-time');
+        if (time) { time.textContent = fresh.collectedAt; }
+        updateEmptySwitch();
+        render();
+    }));
     document.getElementById('topo-zoom-fit')?.addEventListener('click', () => { scale = null; center = null; applyScale(); });
     showEmpty.addEventListener('change', () => { scale = null; center = null; render(); });
     window.addEventListener('resize', () => { sizeCanvas(); applyScale(); });
 
+    updateEmptySwitch();
     render();
     pollRates();
 })();

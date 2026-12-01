@@ -1,0 +1,44 @@
+@page
+@{
+    ViewData["Title"] = "Events";
+}
+
+<div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+    <h1 class="h3 mb-0">Device events</h1>
+    <div class="text-body-secondary small" id="ev-summary">Loading…</div>
+</div>
+<p class="text-body-secondary small mb-3">
+    Storage resets, retried or failed I/O and other storage / USB warnings from the Windows System log (the last 7 days,
+    then live), and devices connecting, disconnecting or failing to start while TBT5Star runs. Problems are also marked
+    on the Throughput charts at the moment they happened.
+</p>
+
+<div class="d-flex flex-wrap align-items-center gap-3 mb-2 small">
+    <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="ev-show-info" checked>
+        <label class="form-check-label" for="ev-show-info">Show connects and disconnects</label>
+    </div>
+    <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="ev-only-usb">
+        <label class="form-check-label" for="ev-only-usb">Only events matched to a USB / USB4 device</label>
+    </div>
+</div>
+
+<div class="table-responsive">
+    <table class="table table-sm ev-table align-top">
+        <thead>
+            <tr>
+                <th scope="col">When</th>
+                <th scope="col">What</th>
+                <th scope="col">Device</th>
+                <th scope="col">Details</th>
+            </tr>
+        </thead>
+        <tbody id="ev-rows"></tbody>
+    </table>
+</div>
+<p class="text-body-secondary fst-italic" id="ev-empty" hidden>Nothing to show.</p>
+
+@section Scripts {
+    <script src="~/js/events.js" asp-append-version="true"></script>
+}

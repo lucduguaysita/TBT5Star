@@ -1,0 +1,119 @@
+# TBT5Star
+
+A Windows desktop app that shows what is plugged into your PC's USB, USB4 and Thunderbolt ports, how fast
+each link is, how much data is moving through it, and what goes wrong — storage resets, devices that fail
+to start, drives that overheat or throttle.
+
+It is built for docks and fast external storage (Thunderbolt 5 / USB4 enclosures in particular), where the
+question is usually *"is this running as fast as it should, and if not, why?"*
+
+## Features
+
+- **Devices** — every USB 1.x / 2.0 / 3.x controller and USB4 / Thunderbolt host router, and the tree of hubs,
+  docks and devices behind each one, including PCIe devices tunneled over USB4 (an NVMe SSD in a Thunderbolt
+  enclosure, a dock's own USB controller or network adapter). Devices that fail to start show Windows' problem
+  code in plain words ("not recognized — code 43").
+- **Topology** — a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
+  (USB 1.x, 12 Mbit/s) to blue (above 20 Gbit/s); live read / write rates, drive temperature and throttling
+  appear under each device. Drag to pan, scroll to zoom.
+- **Throughput** — live charts (last minute or last 5 minutes) for every measurable storage device and network
+  adapter, and summed per dock / hub / controller, against the link's theoretical maximum.
+- **Drive temperature** — current temperature, coloured against the drive's own warning and critical limits.
+- **Thermal throttling** — for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures):
+  whether the drive is throttling right now, and its lifetime throttle counters.
+- **Events** — storage resets ("Reset to device, \Device\RaidPort1, was issued"), retried I/O, surprise removals
+  and other storage / USB warnings from the Windows System log (the last 7 days, then live), plus devices
+  connecting, disconnecting and failing to start. Each event is matched to the drive and dock it concerns,
+  raises a notice in the app, and is marked on that device's throughput chart at the moment it happened.
+- **Live refresh** — pages update by themselves when a device is plugged in or removed.
+- **Better names** — where Windows only says "Generic USB Hub" or "USB xHCI Compliant Host Controller", the
+  chip or product is looked up in the public USB and PCI ID databases (e.g. *Intel JHL9580 Thunderbolt 5
+  80/120G USB Controller [Barlow Ridge]*).
+- **Light and dark** — follows the Windows setting, or pick one from the menu bar.
+
+Everything works **without administrator rights**.
+
+## Requirements
+
+- Windows 10 or 11, x64.
+- The Microsoft Edge **WebView2 Runtime**, which is part of Windows 11 (the Edge browser itself is not needed).
+  On a PC without it, install the Evergreen runtime, or put a *Fixed Version* runtime in a `WebView2Runtime`
+  folder next to `TBT5Star.exe` and the app uses that instead.
+- To build: the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+## Build and run
+
+```powershell
+git clone https://github.com/lucduguaysita/TBT5Star.git
+cd TBT5Star
+dotnet run
+```
+
+Or open `TBT5Star.slnx` in Visual Studio and press F5.
+
+### A self-contained build
+
+```powershell
+dotnet publish TBT5Star.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o <output folder>
+```
+
+Copy the whole output folder: `TBT5Star.exe` needs the `wwwroot` folder next to it. No .NET installation is
+needed on the target PC.
+
+### Command line
+
+| Option | What it does |
+| --- | --- |
+| `--page=/Topology` | Open on a given page (`/Topology`, `/Throughput`, `/Events`) instead of the device list. |
+| `--collect` | Print the USB tree as text to the console and exit, without opening the window. |
+
+## How it works
+
+TBT5Star is an ASP.NET Core Razor Pages app hosted inside a WinForms window: the web server listens only on a
+random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is reachable from the network.
+
+| What | Where it comes from |
+| --- | --- |
+| Device tree, names, problem codes | Windows Configuration Manager (`CM_*` APIs, device properties) |
+| USB link speed | The parent hub, as USBView asks it (`IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX(_V2)`) |
+| PCIe link speed and width | Device properties `DEVPKEY_PciDevice_CurrentLinkSpeed` / `Width` |
+| Disk throughput | Disk performance counters (`IOCTL_DISK_PERFORMANCE`) |
+| Network throughput | The adapter's statistics |
+| Drive temperature | `IOCTL_STORAGE_QUERY_PROPERTY`, `StorageDeviceTemperatureProperty` |
+| Thermal throttling | The NVMe SMART / Health log (log page 02h) through `StorageDeviceProtocolSpecificProperty` |
+| Storage resets and errors | The Windows System log (`stornvme`, `storahci`, `disk`, `Ntfs`, USB drivers…) |
+| Matching an event to a drive | Each disk's number and storage adapter (`IOCTL_STORAGE_GET_DEVICE_NUMBER`, `IOCTL_SCSI_GET_ADDRESS`, `ScsiN:` → `\Device\RaidPortN`) |
+| Plug / unplug | `CM_Register_Notification` |
+| Chip and product names | `usb.ids` and `pci.ids`, embedded in the app |
+
+Disks are opened with no access rights, which is enough for every query above and never keeps a drive from
+being safely removed.
+
+### Limits
+
+- A USB drive reports its temperature only when its enclosure's bridge chip passes it through; throttling is
+  only visible for NVMe drives Windows talks to directly (USB4 / Thunderbolt enclosures, not 10 / 20 Gbit/s USB
+  enclosures).
+- Some System log events name neither a disk nor an adapter, and are listed as *not matched*.
+- "USB device not recognized" is not written to the System log; it is caught only while TBT5Star is running.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `Program.cs`, `MainForm.cs` | Start-up, the in-process web server and the WebView2 window |
+| `TBT5StarCollector.cs`, `UsbReport.cs` | Reads the device tree |
+| `UsbTopology.cs`, `DeviceClassifier.cs` | Turns it into the picture shown (what to hide, what each device is) |
+| `LinkSpeeds.cs` | Negotiated USB / PCIe / USB4 link speeds |
+| `ThroughputProbes.cs`, `ThroughputMonitor.cs` | Throughput, temperature and throttling sampling |
+| `DeviceWatcher.cs`, `DeviceLog.cs`, `LiveEvents.cs` | Plug / unplug detection, the event log, live updates to the pages |
+| `HardwareIds.cs`, `Resources/` | Name lookups in `usb.ids` / `pci.ids` |
+| `Pages/`, `wwwroot/` | The pages, scripts and styles |
+
+## Credits
+
+- [`pci.ids`](https://pci-ids.ucw.cz/) — the PCI ID Project, used under the 3-clause BSD license.
+- [`usb.ids`](http://www.linux-usb.org/usb-ids.html) — the Linux USB ID repository, maintained by Stephen J. Gowdy.
+- [Bootstrap](https://getbootstrap.com/) and [jQuery](https://jquery.com/), MIT license.
+
+© 2026 LD

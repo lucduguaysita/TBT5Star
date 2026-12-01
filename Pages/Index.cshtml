@@ -51,7 +51,7 @@ else
             @foreach (var controller in group)
             {
                 <div class="card mb-2 usb-controller usb-gen-@((int)gen)">
-                    <div class="card-header d-flex flex-wrap align-items-center gap-2" title="@controller.InstanceId">
+                    <div class="card-header d-flex flex-wrap align-items-center gap-2" title="@(controller.WindowsName is null ? "" : $"Windows: {controller.WindowsName}\n")@controller.InstanceId">
                         <span class="fw-semibold">@controller.Name</span>
                         @if (controller.IsTunneled)
                         {
@@ -83,4 +83,8 @@ else
             </div></div>
         }
     </section>
+}
+
+@section Scripts {
+    <script>tb5Devices.onChange(() => tb5Devices.reloadMain());</script>
 }

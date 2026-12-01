@@ -15,6 +15,9 @@ namespace TBT5Star
         /// <summary>USB generation of the controller this hangs off (1-4), 0 for the host.</summary>
         public int Gen { get; init; }
 
+        /// <summary>Windows' problem code ("Code 43"); 0 when the device works.</summary>
+        public int Problem { get; init; }
+
         /// <summary>Reached through a PCIe tunnel over USB4 / Thunderbolt.</summary>
         public bool Tunneled { get; init; }
 
@@ -23,6 +26,10 @@ namespace TBT5Star
         [JsonIgnore]
         public DeviceCategory Category { get; init; }
 
+        /// <summary>Windows' own name, when <see cref="Label"/> came from the ID databases.</summary>
+        [JsonIgnore]
+        public string? WindowsName { get; init; }
+
         /// <summary>Byte counters of this device, including those of the parts folded into it.</summary>
         [JsonIgnore]
         public List<MeterSource> Meters { get; } = [];
@@ -30,6 +37,9 @@ namespace TBT5Star
         /// <summary>The link this device is connected with: the theoretical ceiling of its throughput.</summary>
         [JsonIgnore]
         public LinkSpeed? Link { get; set; }
+
+        /// <summary>That link in bits/s, for colouring the line to this node; null when unknown.</summary>
+        public double? LinkBits => Link?.BytesPerSecond * 8;
     }
 
     /// <summary>
@@ -62,7 +72,9 @@ namespace TBT5Star
                 {
                     Id = controller.InstanceId,
                     Label = controller.Label,
-                    Detail = $"{controller.Name}\n{controller.InstanceId}",
+                    Detail = controller.WindowsName is null
+                        ? $"{controller.Name}\n{controller.InstanceId}"
+                        : $"Windows: {controller.WindowsName}\n{controller.InstanceId}",
                     Icon = DeviceCategory.Controller.IconId(),
                     Category = DeviceCategory.Controller,
                     Gen = gen,
@@ -153,7 +165,12 @@ namespace TBT5Star
             {
                 Id = device.InstanceId,
                 Label = string.IsNullOrWhiteSpace(device.Name) ? device.Kind : device.Name,
-                Detail = $"{device.Kind}{roles}{(tunneled ? " · via PCIe tunnel" : string.Empty)}{linkText}\n{device.InstanceId}",
+                Detail = $"{device.Kind}{roles}{(tunneled ? " · via PCIe tunnel" : string.Empty)}{linkText}"
+                    + (device.Problem == 0 ? string.Empty : $"\nNot working: {DeviceProblems.Describe(device.Problem)}")
+                    + (device.WindowsName is null ? string.Empty : $"\nWindows: {device.WindowsName}")
+                    + $"\n{device.InstanceId}",
+                WindowsName = device.WindowsName,
+                Problem = device.Problem,
                 Link = link,
                 Icon = device.Category.IconId(),
                 Category = device.Category,
@@ -170,7 +187,8 @@ namespace TBT5Star
             }
 
             // "USB Mass Storage Device" or "Standard NVM Express Controller" says less than the disk's own model name.
-            if (GenericStorageName().IsMatch(node.Label)
+            // (Windows' name decides: a database name like "RTL9210 M.2 NVME Adapter" still loses to the disk model.)
+            if (GenericStorageName().IsMatch(node.WindowsName ?? node.Label)
                 && node.Meters.FirstOrDefault(m => m.Kind == MeterKind.Disk) is { } disk)
             {
                 node.Label = DiskNameSuffix().Replace(disk.Name, string.Empty);

@@ -9,7 +9,7 @@
 <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
     <h1 class="h3 mb-0">USB topology</h1>
     <div class="text-body-secondary small">
-        Snapshot taken @Model.Report.CollectedAt.ToString("HH:mm:ss") ·
+        Snapshot taken <span id="topo-snapshot-time">@Model.Report.CollectedAt.ToString("HH:mm:ss")</span> ·
         <a asp-page="/Topology">Refresh</a>
     </div>
 </div>
@@ -21,11 +21,19 @@
 else
 {
     <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small">
-        <span class="topo-legend"><i style="background:var(--usb-gen-4)"></i>USB4 / Thunderbolt</span>
-        <span class="topo-legend"><i style="background:var(--usb-gen-3)"></i>USB 3.x</span>
-        <span class="topo-legend"><i style="background:var(--usb-gen-2)"></i>USB 2.0</span>
-        <span class="topo-legend"><i style="background:var(--usb-gen-1)"></i>USB 1.x</span>
+        <span class="text-body-secondary">Link speed:</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-0)"></i>≤ 12 Mbit/s</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-1)"></i>≤ 480 Mbit/s</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-2)"></i>≤ 5 Gbit/s</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-3)"></i>≤ 10 Gbit/s</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-4)"></i>≤ 20 Gbit/s</span>
+        <span class="topo-legend"><i style="background:var(--link-speed-5)"></i>&gt; 20 Gbit/s</span>
         <span class="topo-legend"><i class="dashed"></i>PCIe tunnel</span>
+        <span class="text-body-secondary ms-2">Controller:</span>
+        <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-4)"></i>USB4</span>
+        <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-3)"></i>USB 3.x</span>
+        <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-2)"></i>USB 2.0</span>
+        <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-1)"></i>USB 1.x</span>
 
         <div class="form-check form-switch mb-0 ms-auto">
             <input class="form-check-input" type="checkbox" id="topo-show-empty">

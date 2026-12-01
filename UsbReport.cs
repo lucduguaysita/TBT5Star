@@ -14,6 +14,8 @@ namespace TBT5Star
     /// <param name="Category">Best guess at what the device is, for picking an icon.</param>
     /// <param name="Meters">Byte counters this node exposes (a disk or a network adapter), if any.</param>
     /// <param name="Link">The link it is connected with (USB speed, PCIe lanes, USB4 version), when known.</param>
+    /// <param name="WindowsName">Windows' own name, when <paramref name="Name"/> was looked up in the ID databases instead.</param>
+    /// <param name="Problem">Windows' problem code ("Code 43"); 0 when the device works.</param>
     public sealed record UsbDevice(
         string Kind,
         string Name,
@@ -22,7 +24,9 @@ namespace TBT5Star
         IReadOnlyList<UsbDevice> Children,
         DeviceCategory Category,
         IReadOnlyList<MeterSource> Meters,
-        LinkSpeed? Link = null)
+        LinkSpeed? Link = null,
+        string? WindowsName = null,
+        int Problem = 0)
     {
         /// <summary>One function of a multi-function device (instance id contains <c>&amp;MI_xx</c>).</summary>
         public bool IsInterface => InstanceId.Contains("&MI_", StringComparison.OrdinalIgnoreCase);
@@ -42,7 +46,8 @@ namespace TBT5Star
         string Name,
         string InstanceId,
         bool IsTunneled,
-        IReadOnlyList<UsbDevice> Devices)
+        IReadOnlyList<UsbDevice> Devices,
+        string? WindowsName = null)
     {
         public string Label => LabelFor(Generation);
 

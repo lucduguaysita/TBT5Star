@@ -61,13 +61,15 @@
                 <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
                     <ul class="navbar-nav flex-grow-1">
                         <li class="nav-item">
-                            <a class="nav-link text-body" asp-area="" asp-page="/Index">Home</a>
-                        </li>
-                        <li class="nav-item">
                             <a class="nav-link text-body" asp-area="" asp-page="/Topology">Topology</a>
                         </li>
                         <li class="nav-item">
                             <a class="nav-link text-body" asp-area="" asp-page="/Throughput">Throughput</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link text-body d-inline-flex align-items-center gap-1" asp-area="" asp-page="/Events">
+                                Events <span id="events-badge" class="badge rounded-pill text-bg-danger" hidden></span>
+                            </a>
                         </li>
                     </ul>
                     <ul class="navbar-nav">
@@ -103,7 +105,7 @@
 
     <footer class="border-top footer text-muted">
         <div class="container">
-            &copy; 2026 - TBT5Star
+            &copy; 2026 - LD
         </div>
     </footer>
 
