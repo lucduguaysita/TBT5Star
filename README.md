@@ -20,6 +20,10 @@ question is usually *"is this running as fast as it should, and if not, why?"*
   appear under each device. Drag to pan, scroll to zoom.
 - **Throughput**: live charts (last minute or last 5 minutes) for every measurable storage device and network
   adapter, and summed per dock / hub / controller, against the link's theoretical maximum.
+- **USB4 / Thunderbolt links**: the speed each dock or device actually negotiated (e.g. *40 Gbit/s, 2 × 20*,
+  for a Thunderbolt 5 dock on a 40 Gbit/s port). Run as administrator, it also shows what both ends support
+  and what is holding the link back, what the cable is (80 Gbit/s-capable or not, passive or with retimers),
+  and the link's error counters.
 - **Drive temperature**: current temperature, coloured against the drive's own warning and critical limits.
 - **Thermal throttling**: for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures),
   whether the drive is throttling right now, and its lifetime throttle counters.
@@ -33,7 +37,9 @@ question is usually *"is this running as fast as it should, and if not, why?"*
   80/120G USB Controller [Barlow Ridge]*).
 - **Light and dark**: follows the Windows setting, or pick one from the menu bar.
 
-Everything works **without administrator rights**.
+Everything works **without administrator rights**, except the USB4 cable and link details, which Windows only
+gives an administrator. The shield menu in the menu bar can restart TBT5Star as administrator, or always start
+it that way.
 
 ## Screenshots
 
@@ -88,6 +94,8 @@ needed on the target PC.
 | --- | --- |
 | `--page=/Topology` | Open on a given page (`/Topology`, `/Throughput`, `/Events`) instead of the device list. |
 | `--collect` | Print the USB tree as text to the console and exit, without opening the window. |
+| `--usb4` | Print each USB4 / Thunderbolt link with its cable details and errors (run from an elevated prompt). `--usb4=trace.etl` reads a saved trace instead. |
+| `--admin` | Start with administrator rights (asks through the UAC prompt; if declined, starts normally). |
 
 ## How it works
 
@@ -99,6 +107,8 @@ random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is r
 | Device tree, names, problem codes | Windows Configuration Manager (`CM_*` APIs, device properties) |
 | USB link speed | The parent hub, as USBView asks it (`IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX(_V2)`) |
 | PCIe link speed and width | Device properties `DEVPKEY_PciDevice_CurrentLinkSpeed` / `Width` |
+| USB4 link speed and width | Properties the USB4 driver sets on each router (`{5DF7E321-1C1B-4CE2-B4FA-55F4A5BC2CB6}`, 20 and 21; undocumented) |
+| USB4 cable, supported speeds, link errors (administrator) | The USB4 driver's trace events (`Microsoft.Windows.USB.USB4.DeviceRouter` / `.HostRouter`), read for under a second with [TraceEvent](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent) |
 | Disk throughput | Disk performance counters (`IOCTL_DISK_PERFORMANCE`) |
 | Network throughput | The adapter's statistics |
 | Drive temperature | `IOCTL_STORAGE_QUERY_PROPERTY`, `StorageDeviceTemperatureProperty` |
@@ -150,3 +160,4 @@ Third-party parts keep their own licenses:
 - [Bootstrap](https://getbootstrap.com/), [jQuery](https://jquery.com/) and jQuery Validation: MIT license
   (their license files are in `wwwroot/lib`).
 - [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2): Microsoft's WebView2 SDK license.
+- [TraceEvent](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent): MIT license.

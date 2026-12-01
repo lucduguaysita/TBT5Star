@@ -29,6 +29,7 @@ else
         <span class="topo-legend"><i style="background:var(--link-speed-4)"></i>≤ 20 Gbit/s</span>
         <span class="topo-legend"><i style="background:var(--link-speed-5)"></i>&gt; 20 Gbit/s</span>
         <span class="topo-legend"><i class="dashed"></i>PCIe tunnel</span>
+        <span class="topo-legend" id="topo-cable-legend" hidden title="Cables Windows' USB4 driver identified. Hover the line for details."><i class="cable"></i>Identified cable</span>
         <span class="text-body-secondary ms-2">Controller:</span>
         <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-4)"></i>USB4</span>
         <span class="topo-legend"><i class="dot" style="background:var(--usb-gen-3)"></i>USB 3.x</span>
@@ -48,7 +49,13 @@ else
 
     <div id="topology" class="topo-canvas border rounded"></div>
     <p class="text-body-secondary small mt-2">
-        Drag to move, scroll to zoom. Icons are a best guess from the product name and what Windows found inside each device. Hover a device for details.
+        Drag to move, scroll to zoom. Icons are a best guess from the product name and what Windows found inside each device. Hover a device for details,
+        or a highlighted line for its cable.
+        @if (Model.CablesNeedAdmin)
+        {
+            <span>USB4 cables are identified only when TBT5Star runs as administrator.</span>
+            <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-admin-restart hidden>Restart as administrator&hellip;</button>
+        }
     </p>
 
     <script type="application/json" id="topology-data">@Html.Raw(Model.TopologyJson)</script>

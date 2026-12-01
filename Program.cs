@@ -16,6 +16,23 @@ namespace TBT5Star
                 return report.Error is null ? 0 : 1;
             }
 
+            // "TBT5Star --usb4" prints the USB4 driver's link and cable details (administrator only);
+            // "--usb4=trace.etl" reads them from a saved trace instead.
+            if (args.FirstOrDefault(a => a.StartsWith("--usb4", StringComparison.OrdinalIgnoreCase)) is { } usb4Arg)
+            {
+                AttachConsole(AttachParentProcess);
+                return PrintUsb4Links(usb4Arg.Contains('=') ? usb4Arg[(usb4Arg.IndexOf('=') + 1)..] : null);
+            }
+
+            // "TBT5Star --admin", or "Always start as administrator" from the menu bar: relaunch through the UAC
+            // prompt before anything starts. If the prompt is declined, carry on without administrator rights.
+            bool wantAdmin = args.Contains("--admin", StringComparer.OrdinalIgnoreCase) || AppSettings.Current.AlwaysRunAsAdmin;
+            if (wantAdmin && !Elevation.IsElevated && Elevation.TryRelaunchElevated(args, page: null, replaceThisProcess: false))
+            {
+                return 0;
+            }
+            Elevation.WaitForReplacedProcess(args); // after "Restart as administrator", let the old window close first
+
             System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
             System.Windows.Forms.Application.EnableVisualStyles();
             System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
@@ -27,7 +44,7 @@ namespace TBT5Star
                 Uri address = new(app.Urls.First()); // the real port, now that Kestrel is listening
                 // "TBT5Star --page=/Topology" opens on that page instead of the device list.
                 string? page = args.FirstOrDefault(a => a.StartsWith("--page=", StringComparison.OrdinalIgnoreCase))?["--page=".Length..];
-                System.Windows.Forms.Application.Run(new MainForm(address, page is null ? address : new Uri(address, page)));
+                System.Windows.Forms.Application.Run(new MainForm(address, page is null ? address : new Uri(address, page), args));
             }
             finally
             {
@@ -53,6 +70,7 @@ namespace TBT5Star
 
             builder.Services.AddRazorPages();
             builder.Services.AddSingleton<TBT5StarCollector>();
+            builder.Services.AddSingleton<Usb4Diagnostics>();
             builder.Services.AddSingleton<ThroughputMonitor>();
             builder.Services.AddSingleton<LiveEvents>();
             builder.Services.AddSingleton<DeviceWatcher>();
@@ -127,6 +145,48 @@ namespace TBT5Star
             });
 
             return app;
+        }
+
+        private static int PrintUsb4Links(string? traceFile)
+        {
+            IReadOnlyList<Usb4Link>? links;
+            if (traceFile is not null)
+            {
+                links = Usb4Diagnostics.ReadTraceFile(traceFile);
+            }
+            else
+            {
+                var diagnostics = new Usb4Diagnostics(Microsoft.Extensions.Logging.Abstractions.NullLogger<Usb4Diagnostics>.Instance);
+                if (!diagnostics.Available)
+                {
+                    Console.Error.WriteLine("The USB4 driver's details need administrator rights: run this from an elevated prompt.");
+                    return 2;
+                }
+
+                links = diagnostics.GetLinksAsync(CancellationToken.None).GetAwaiter().GetResult();
+                if (links is null)
+                {
+                    Console.Error.WriteLine($"Could not read the USB4 driver's details: {diagnostics.Error}");
+                    return 1;
+                }
+            }
+
+            Console.WriteLine();
+            if (links.Count == 0)
+            {
+                Console.WriteLine("No USB4 / Thunderbolt docks or devices connected.");
+            }
+            foreach (Usb4Link link in links)
+            {
+                Console.WriteLine(link.Name.Length > 0 ? link.Name : link.InstanceId);
+                foreach (string line in link.Description.Split('\n'))
+                {
+                    Console.WriteLine($"  {line}");
+                }
+                Console.WriteLine($"  {link.InstanceId}");
+                Console.WriteLine();
+            }
+            return 0;
         }
 
         private const int AttachParentProcess = -1;

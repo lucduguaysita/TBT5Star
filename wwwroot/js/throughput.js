@@ -31,6 +31,13 @@
     }
     const fmtRate = v => (v == null || Number.isNaN(v) ? '-' : scaled(v, ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']));
     const fmtBytes = v => (v == null ? '-' : scaled(v, ['B', 'KB', 'MB', 'GB', 'TB']));
+    // IOPS, compact for the axis: 850, 2.5k, 12.5k, 1.2M (one decimal at most, none when it's .0).
+    const fmtOps = v => v == null || Number.isNaN(v) ? '-'
+        : v >= 1e6 ? `${+(v / 1e6).toFixed(1)}M`
+        : v >= 1e3 ? `${+(v / 1e3).toFixed(1)}k`
+        : `${Math.round(v)}`;
+    // A chart gets the IOPS axis when the series has disk operations (not for network adapters).
+    const hasOps = s => Array.isArray(s.ops) && s.ops.some(v => v != null);
     const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     function niceMax(max) {
@@ -153,7 +160,7 @@
             : s.kind === 'disk' ? 'storage' : s.kind === 'network' ? 'network' : 'storage + network';
 
         const [inLabel, outLabel] = DIRECTION_LABELS[s.kind] || DIRECTION_LABELS.mixed;
-        const legendKey = `${s.kind}|${s.linkBytesPerSecond ? 1 : 0}`;
+        const legendKey = `${s.kind}|${s.linkBytesPerSecond ? 1 : 0}|${hasOps(s) ? 1 : 0}`;
         if (c.legendKey !== legendKey) {
             const directional = s.kind === 'disk' || s.kind === 'network';
             const items = [
@@ -161,6 +168,7 @@
                 legendItem('out', directional ? `${outLabel} (to device)` : outLabel),
             ];
             if (s.linkBytesPerSecond) { items.push(legendItem('max', 'Link maximum')); }
+            if (hasOps(s)) { items.push(legendItem('ops', 'IOPS (right scale)')); }
             c.legend.replaceChildren(...items);
             c.legendKey = legendKey;
         }
@@ -251,7 +259,10 @@
     function drawChart(c, s, times, range) {
         const width = Math.max(320, c.chart.clientWidth || 600);
         const height = CHART_HEIGHT;
-        const plotW = width - MARGIN.left - MARGIN.right;
+        // With IOPS, its axis takes the right edge and the end labels sit between it and the plot.
+        const ops = hasOps(s);
+        const right = ops ? MARGIN.right + 44 : MARGIN.right;
+        const plotW = width - MARGIN.left - right;
         const plotH = height - MARGIN.top - MARGIN.bottom;
 
         // The link's theoretical maximum is always in view, so the line shows how close the device gets to it.
@@ -264,6 +275,14 @@
         const x = t => MARGIN.left + ((t - range.start) / state.windowMs) * plotW;
         const y = v => MARGIN.top + (1 - v / yMax) * plotH;
 
+        // Secondary axis: IOPS on its own scale, sharing the gridlines.
+        let opsMax = 0;
+        if (ops) {
+            for (let i = range.first; i < times.length; i++) { opsMax = Math.max(opsMax, s.ops[i] ?? 0); }
+        }
+        const y2Max = niceMax(opsMax || 1);
+        const y2 = v => MARGIN.top + (1 - v / y2Max) * plotH;
+
         const svg = svgEl('svg', {
             width, height, viewBox: `0 0 ${width} ${height}`, class: 'tp-svg',
             role: 'img', 'aria-label': `${s.label}: throughput over time`,
@@ -272,8 +291,16 @@
         // Recessive grid: solid hairlines, labels in the secondary ink.
         for (let k = 0; k <= 4; k++) {
             const v = (yMax / 4) * k;
-            svgEl('line', { x1: MARGIN.left, x2: width - MARGIN.right, y1: y(v), y2: y(v), class: k === 0 ? 'tp-axis' : 'tp-grid' }, svg);
+            svgEl('line', { x1: MARGIN.left, x2: width - right, y1: y(v), y2: y(v), class: k === 0 ? 'tp-axis' : 'tp-grid' }, svg);
             svgEl('text', { x: MARGIN.left - 8, y: y(v) + 4, class: 'tp-tick', 'text-anchor': 'end' }, svg).textContent = fmtRate(v);
+            if (ops) {
+                svgEl('text', { x: width - 4, y: y2((y2Max / 4) * k) + 4, class: 'tp-tick tp-tick-ops', 'text-anchor': 'end' }, svg).textContent =
+                    fmtOps((y2Max / 4) * k);
+            }
+        }
+        if (ops) {
+            // The axis title sits under the scale, on the time labels' row, where nothing else is.
+            svgEl('text', { x: width - 4, y: height - 6, class: 'tp-tick tp-tick-ops tp-axis-title', 'text-anchor': 'end' }, svg).textContent = 'IOPS';
         }
         // Problems from the device log (resets, I/O errors...) on this device or behind this dock / hub: a red
         // marker at the moment it happened, with what happened in its tooltip.
@@ -289,7 +316,7 @@ ${e.detail}`;
 
         // Theoretical maximum: a flat dashed reference line, labelled with what the link is.
         if (link) {
-            svgEl('line', { x1: MARGIN.left, x2: width - MARGIN.right, y1: y(link), y2: y(link), class: 'tp-max-line' }, svg);
+            svgEl('line', { x1: MARGIN.left, x2: width - right, y1: y(link), y2: y(link), class: 'tp-max-line' }, svg);
             const labelY = y(link) - 5 < MARGIN.top + 9 ? y(link) + 14 : y(link) - 5; // under the line when it is at the top
             svgEl('text', { x: MARGIN.left + 6, y: labelY, class: 'tp-max-label' }, svg).textContent =
                 `Max ${fmtRate(link)}${s.linkLabel ? ` · ${s.linkLabel}` : ''}`;
@@ -326,6 +353,22 @@ ${e.detail}`;
             }
         }
 
+        // IOPS: a thinner dashed line on the right-hand scale, under the byte rates' end dots and labels.
+        if (ops) {
+            let line = '', open = false;
+            for (let i = range.first; i < times.length; i++) {
+                const v = s.ops[i];
+                if (v == null) { open = false; continue; }
+                line += `${open ? 'L' : 'M'}${x(times[i])},${y2(v)}`;
+                open = true;
+            }
+            svgEl('path', { d: line, class: 'tp-line tp-ops' }, svg);
+            const last = s.ops.length - 1;
+            if (last >= range.first && s.ops[last] != null) {
+                svgEl('circle', { cx: x(times[last]), cy: y2(s.ops[last]), r: 3, class: 'tp-dot tp-ops' }, svg);
+            }
+        }
+
         // End dots, and direct end labels only when they don't collide (the legend and table carry them otherwise).
         const labelled = ends.length === 2 ? Math.abs(ends[0].y - ends[1].y) >= 14 : true;
         for (const e of ends) {
@@ -340,13 +383,14 @@ ${e.detail}`;
         svgEl('line', { y1: MARGIN.top, y2: MARGIN.top + plotH, class: 'tp-cross-line' }, cross);
         svgEl('circle', { r: 4, class: 'tp-dot tp-in' }, cross);
         svgEl('circle', { r: 4, class: 'tp-dot tp-out' }, cross);
+        svgEl('circle', { r: 3, class: 'tp-dot tp-ops', visibility: 'hidden' }, cross);
         svgEl('rect', { x: MARGIN.left, y: MARGIN.top, width: plotW, height: plotH, class: 'tp-hit' }, svg);
 
         // Swap in one step: never leave the chart empty, or the page height dips and the browser
         // scrolls the reader back up.
         const old = c.chart.querySelector('svg');
         if (old) { old.replaceWith(svg); } else { c.chart.prepend(svg); }
-        c.geom = { x, y, plotW, range, times, series: s, width };
+        c.geom = { x, y, y2: ops ? y2 : null, plotW, range, times, series: s, width };
         applyHover(c);
     }
 
@@ -384,20 +428,23 @@ ${e.detail}`;
         if (best < 0) { cross.setAttribute('visibility', 'hidden'); c.tooltip.hidden = true; return; }
 
         const px = g.x(g.times[best]);
-        const [lineEl, dotIn, dotOut] = cross.children;
+        const [lineEl, dotIn, dotOut, dotOps] = cross.children;
         lineEl.setAttribute('x1', px); lineEl.setAttribute('x2', px);
-        for (const [dot, v] of [[dotIn, g.series.in[best]], [dotOut, g.series.out[best]]]) {
+        const opsValue = g.y2 ? g.series.ops[best] : null;
+        for (const [dot, v, scale] of [[dotIn, g.series.in[best], g.y], [dotOut, g.series.out[best], g.y], [dotOps, opsValue, g.y2]]) {
             dot.setAttribute('visibility', v == null ? 'hidden' : 'visible');
-            if (v != null) { dot.setAttribute('cx', px); dot.setAttribute('cy', g.y(v)); }
+            if (v != null) { dot.setAttribute('cx', px); dot.setAttribute('cy', scale(v)); }
         }
         cross.setAttribute('visibility', 'visible');
 
         const [inLabel, outLabel] = DIRECTION_LABELS[g.series.kind] || DIRECTION_LABELS.mixed;
         const tip = c.tooltip;
         tip.replaceChildren(el('div', 'tp-tip-time', fmtTime(g.times[best])));
-        for (const [dir, label, v] of [['in', inLabel, g.series.in[best]], ['out', outLabel, g.series.out[best]]]) {
+        const rows = [['in', fmtRate(g.series.in[best]), inLabel], ['out', fmtRate(g.series.out[best]), outLabel]];
+        if (g.y2) { rows.push(['ops', opsValue == null ? '-' : Math.round(opsValue).toLocaleString(), 'IOPS']); }
+        for (const [dir, value, label] of rows) {
             const row = el('div', 'tp-tip-row');
-            row.append(el('i', `tp-key tp-key-${dir}`), el('strong', null, fmtRate(v)), el('span', 'text-body-secondary', label));
+            row.append(el('i', `tp-key tp-key-${dir}`), el('strong', null, value), el('span', 'text-body-secondary', label));
             tip.append(row);
         }
         tip.hidden = false;
@@ -498,6 +545,7 @@ ${e.detail}`;
         for (const s of [...d.devices, ...d.groups]) {
             s.in = fit(s.in);
             s.out = fit(s.out);
+            if (Array.isArray(s.ops)) { s.ops = fit(s.ops); }
         }
         return d;
     }

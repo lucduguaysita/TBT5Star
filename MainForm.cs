@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Drawing;
+using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -11,13 +11,15 @@ namespace TBT5Star
     {
         private readonly Uri _home;
         private readonly Uri _start;
+        private readonly string[] _args;
         private readonly WebView2 _webView = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = SystemColors.Window };
 
-        public MainForm(Uri home, Uri start)
+        public MainForm(Uri home, Uri start, string[] args)
         {
             _home = home;
             _start = IsOwn(start) ? start : home;
-            Text = "TBT5Star";
+            _args = args;
+            Text = Elevation.IsElevated ? "TBT5Star (Administrator)" : "TBT5Star";
             // Square, as large as comfortably fits the screen: the topology drawing is round, so this shows it whole.
             Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
             int side = (int)(Math.Min(area.Width, area.Height) * 0.92);
@@ -64,7 +66,10 @@ namespace TBT5Star
 #if !DEBUG
             core.Settings.AreDevToolsEnabled = false;
 #endif
-            core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle;
+            core.DocumentTitleChanged += (_, _) => Text = Elevation.IsElevated ? $"{core.DocumentTitle} (Administrator)" : core.DocumentTitle;
+            // The menu bar's administrator menu talks to the window through WebView2's own message channel,
+            // not the local web server, so nothing else on the PC can trigger a restart.
+            core.WebMessageReceived += OnWebMessage;
             // Anything that isn't the app itself (or wants a new window) opens in the user's default browser.
             core.NewWindowRequested += (_, args) => { args.Handled = true; OpenExternally(args.Uri); };
             core.NavigationStarting += (_, args) =>
@@ -86,9 +91,79 @@ namespace TBT5Star
         {
             if (Uri.TryCreate(uri, UriKind.Absolute, out Uri? u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
             {
-                Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+                Elevation.OpenInBrowser(u);
             }
         }
+
+        /// <summary>Messages from site.js: <c>{ type: "restart-admin" }</c> and <c>{ type: "always-admin", value: bool }</c>.</summary>
+        private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out Uri? source) || !IsOwn(source))
+            {
+                return;
+            }
+
+            string? type;
+            bool value = false;
+            try
+            {
+                using JsonDocument message = JsonDocument.Parse(e.WebMessageAsJson);
+                type = message.RootElement.TryGetProperty("type", out JsonElement t) ? t.GetString() : null;
+                if (message.RootElement.TryGetProperty("value", out JsonElement v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    value = v.GetBoolean();
+                }
+            }
+            catch (JsonException)
+            {
+                return;
+            }
+
+            switch (type)
+            {
+                case "restart-admin":
+                    RestartAsAdmin(source);
+                    break;
+
+                case "always-admin":
+                    AppSettings.Current.AlwaysRunAsAdmin = value;
+                    bool saved = AppSettings.Current.Save();
+                    PostAdminState(saved);
+                    // Turned on without administrator rights: offer the restart now, as the menu says.
+                    if (saved && value && !Elevation.IsElevated)
+                    {
+                        RestartAsAdmin(source);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>Relaunches elevated on the same page; this window closes once the UAC prompt is accepted.</summary>
+        private void RestartAsAdmin(Uri currentPage)
+        {
+            if (Elevation.IsElevated)
+            {
+                return;
+            }
+
+            if (Elevation.TryRelaunchElevated(_args, currentPage.PathAndQuery, replaceThisProcess: true))
+            {
+                Close();
+            }
+            else
+            {
+                PostAdminState(saved: true); // declined: let the menu settle back
+            }
+        }
+
+        private void PostAdminState(bool saved) =>
+            _webView.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new
+            {
+                type = "admin-state",
+                elevated = Elevation.IsElevated,
+                always = AppSettings.Current.AlwaysRunAsAdmin,
+                saved,
+            }));
 
         /// <summary>A Fixed Version WebView2 runtime shipped next to the exe, if present; null uses the system's Evergreen runtime.</summary>
         private static string? FixedRuntimeFolder()

@@ -130,14 +130,27 @@
         }
 
         const edges = el('g', {}, svg);
+        const hits = []; // hover areas go on top of every line, so a neighbour never hides one
         for (const n of nodes) {
             for (const c of n.children) {
+                const d = spoke(n, c);
+                // A cable the USB4 driver identified: a halo under the line, and its details on hover.
+                if (c.cable) {
+                    el('path', { d, class: `topo-cable-halo topo-speed-${speedTier(c)}${c.cable.needsAttention ? ' attention' : ''}` }, edges);
+                }
                 el('path', {
-                    d: spoke(n, c),
-                    class: `topo-edge topo-speed-${speedTier(c)}${c.tunneled ? ' tunneled' : ''}${n.depth === 0 ? ' trunk' : ''}`,
+                    d,
+                    class: `topo-edge topo-speed-${speedTier(c)}${c.tunneled ? ' tunneled' : ''}${n.depth === 0 ? ' trunk' : ''}${c.cable ? ' cable' : ''}`,
                 }, edges);
+                if (c.cable) { hits.push({ d, child: c }); }
             }
         }
+        for (const { d, child } of hits) {
+            const hit = el('path', { d, class: 'topo-edge-hit', tabindex: '0' }, edges);
+            el('title', {}, hit).textContent = `USB4 cable to ${child.label}\n${child.cable.description}`;
+        }
+        const legend = document.getElementById('topo-cable-legend');
+        if (legend) { legend.hidden = hits.length === 0; }
 
         for (const n of nodes) {
             const r = NODE_RADIUS[n.depth] ?? DEVICE_RADIUS;

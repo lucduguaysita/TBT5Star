@@ -70,6 +70,55 @@ else
         </section>
     }
 
+    @if (Model.Usb4Links.Count > 0)
+    {
+        <section id="usb4-links" class="mb-4">
+            <h2 class="h5 border-bottom pb-1">USB4 / Thunderbolt links</h2>
+            @if (!Model.Usb4DetailsAvailable)
+            {
+                <p class="small text-body-secondary mb-2">
+                    Cable details, the speeds both ends support and link errors come from Windows' USB4 driver, which only
+                    tells an administrator.
+                    <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-admin-restart hidden>Restart as administrator&hellip;</button>
+                </p>
+            }
+            else if (Model.Usb4DetailsError is not null)
+            {
+                <div class="alert alert-warning py-2 small">Could not read the USB4 driver's details: @Model.Usb4DetailsError</div>
+            }
+            @foreach (var (router, details) in Model.Usb4Links)
+            {
+                <div class="card mb-2 usb4-link" title="@router.InstanceId">
+                    <div class="card-header d-flex flex-wrap align-items-baseline gap-2">
+                        <span class="fw-semibold">@router.Name</span>
+                        @if (router.Link is not null)
+                        {
+                            <span class="text-body-secondary small">@router.Link.Label</span>
+                        }
+                    </div>
+                    @if (details is not null)
+                    {
+                        <div class="card-body py-2 small">
+                            <dl class="row mb-0 usb4-facts">
+                                <dt class="col-sm-3">Link</dt>
+                                <dd class="col-sm-9">
+                                    <span>@details.LinkText</span>
+                                    <div class="@(details.NeedsAttention ? "text-warning-emphasis" : "text-body-secondary")">@details.Verdict</div>
+                                </dd>
+                                <dt class="col-sm-3">Cable</dt>
+                                <dd class="col-sm-9">@details.CableSummary</dd>
+                                <dt class="col-sm-3">Link errors</dt>
+                                <dd class="col-sm-9 @(details.Errors > 0 ? "text-danger" : "")">@(details.Errors == 0 ? "none" : details.Errors.ToString("N0"))</dd>
+                                <dt class="col-sm-3">Raw values</dt>
+                                <dd class="col-sm-9 font-monospace text-body-secondary">@details.RawText</dd>
+                            </dl>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    }
+
     <section class="mb-4">
         <h2 class="h5 border-bottom pb-1">External PCIe devices <small class="text-body-secondary">(tunneled through USB4 / Thunderbolt)</small></h2>
         @if (Model.Report.TunneledPcieDevices.Count == 0)

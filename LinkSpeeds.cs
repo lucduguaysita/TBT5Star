@@ -92,7 +92,10 @@ namespace TBT5Star
             return new LinkSpeed(gigaTransfers * 1e9 * width * encoding / 8, $"PCIe {version} ×{width}");
         }
 
-        /// <summary>A USB4 / Thunderbolt router's link from its name: "USB4 Router (2.0)" is USB4 version 2.</summary>
+        /// <summary>
+        /// A USB4 / Thunderbolt router's best possible link, from its name: "USB4 Router (2.0)" is USB4 version 2.
+        /// What it actually negotiated comes from <see cref="ForUsb4Link"/>, when Windows provides it.
+        /// </summary>
         public static LinkSpeed? ForUsb4Router(string name)
         {
             if (name.Contains("Thunderbolt", StringComparison.OrdinalIgnoreCase))
@@ -109,6 +112,45 @@ namespace TBT5Star
             return version.Groups[1].Value == "1"
                 ? new LinkSpeed(40e9 / 8, "USB4 (40 Gbit/s)")
                 : new LinkSpeed(80e9 / 8, "USB4 v2 (80 Gbit/s)");
+        }
+
+        /// <summary>
+        /// Gbit/s per lane for a USB4 link-speed code, as the USB4 lane adapter registers (and the driver's device
+        /// properties and trace events) give it: 0x8 Gen 2 (10), 0x4 Gen 3 (20), 0x2 Gen 4 (40). 0 if unknown.
+        /// </summary>
+        public static int Usb4LaneGbps(uint speedCode) => speedCode switch { 0x8 => 10, 0x4 => 20, 0x2 => 40, _ => 0 };
+
+        /// <summary>The fastest per-lane speed in a USB4 "supported link speeds" mask (same bits as above). 0 if none.</summary>
+        public static int Usb4FastestLaneGbps(uint supportedMask) =>
+            (supportedMask & 0x2) != 0 ? 40 : (supportedMask & 0x4) != 0 ? 20 : (supportedMask & 0x8) != 0 ? 10 : 0;
+
+        /// <summary>
+        /// A USB4 router's negotiated upstream link, from the speed and width codes the USB4 driver puts on the
+        /// device (width 0x1 one lane, 0x2 two lanes, 0x4 / 0x8 asymmetric: three lanes one way, one the other).
+        /// <paramref name="deviceMax"/>, the device's own maximum, is mentioned when the link runs slower.
+        /// </summary>
+        public static LinkSpeed? ForUsb4Link(uint speedCode, uint widthCode, LinkSpeed? deviceMax)
+        {
+            int lane = Usb4LaneGbps(speedCode);
+            if (lane == 0 || widthCode == 0)
+            {
+                return null;
+            }
+
+            if (widthCode is 0x4 or 0x8)
+            {
+                return new LinkSpeed(3 * lane * 1e9 / 8, $"USB4 asymmetric ({3 * lane} / {lane} Gbit/s)");
+            }
+
+            int lanes = widthCode == 0x1 ? 1 : 2;
+            int total = lane * lanes;
+            string label = $"USB4 {total} Gbit/s ({lanes} × {lane})";
+            if (deviceMax is not null && deviceMax.BytesPerSecond > total * 1e9 / 8)
+            {
+                label += $", device supports {deviceMax.BytesPerSecond * 8 / 1e9:0}";
+            }
+
+            return new LinkSpeed(total * 1e9 / 8, label);
         }
 
         /// <summary>What a PCIe tunnel can carry over a USB4 link: about 80% of the link.</summary>

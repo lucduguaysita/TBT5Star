@@ -12,6 +12,8 @@ namespace TBT5Star
     /// adapter, the negotiated USB / PCIe / USB4 link for anything else. Null when unknown.</param>
     /// <param name="LinkLabel">What that link is: "USB 3.2 Gen 2 (10 Gbit/s)", "PCIe 4.0 ×4", "Network link (1 Gbit/s)".</param>
     /// <param name="Operations">Current I/O operations per second (disks) or packets per second (network).</param>
+    /// <param name="Ops">Disk I/O operations per second (IOPS), aligned with <see cref="In"/>; null entries where
+    /// unknown, and all null for a network adapter.</param>
     public sealed record ThroughputSeries(
         string Id,
         string Label,
@@ -31,7 +33,8 @@ namespace TBT5Star
         double? TemperatureCelsius = null,
         double? WarningCelsius = null,
         double? CriticalCelsius = null,
-        DriveThrottle? Throttle = null);
+        DriveThrottle? Throttle = null,
+        IReadOnlyList<double?>? Ops = null);
 
     public sealed record UnmeasuredDevice(string Label, string Icon);
 
@@ -236,8 +239,8 @@ namespace TBT5Star
                         continue; // exactly one value per series per sample, so it stays aligned with _times
                     }
 
-                    double inRate = 0, outRate = 0, opsRate = 0, link = 0;
-                    bool hasRate = false, readable = false;
+                    double inRate = 0, outRate = 0, opsRate = 0, diskOpsRate = 0, link = 0;
+                    bool hasRate = false, hasDiskOps = false, readable = false;
                     DriveTemperature? hottest = null;
                     DriveThrottle? throttle = null;
 
@@ -266,6 +269,11 @@ namespace TBT5Star
                             inRate += dIn / seconds;
                             outRate += dOut / seconds;
                             opsRate += dOps / seconds;
+                            if (meter.Kind == MeterKind.Disk)
+                            {
+                                diskOpsRate += dOps / seconds; // IOPS: disks only, not network packets
+                                hasDiskOps = true;
+                            }
                             track.TotalIn += dIn;
                             track.TotalOut += dOut;
                             hasRate = true;
@@ -312,6 +320,7 @@ namespace TBT5Star
                     track.Throttle = throttle;
                     track.In.Add(hasRate ? Math.Round(inRate) : null);
                     track.Out.Add(hasRate ? Math.Round(outRate) : null);
+                    track.Ops.Add(hasDiskOps ? Math.Round(diskOpsRate, 1) : null);
                     sampled.Add(track);
                 }
 
@@ -324,6 +333,7 @@ namespace TBT5Star
                     track.Throttle = null;
                     track.In.Add(null);
                     track.Out.Add(null);
+                    track.Ops.Add(null);
                 }
 
                 if (_times.Count > Capacity)
@@ -334,6 +344,7 @@ namespace TBT5Star
                     {
                         track.In.RemoveRange(0, excess);
                         track.Out.RemoveRange(0, excess);
+                        track.Ops.RemoveRange(0, excess);
                     }
                 }
 
@@ -391,6 +402,7 @@ namespace TBT5Star
                 {
                     track.In.Add(null);
                     track.Out.Add(null);
+                    track.Ops.Add(null);
                 }
 
                 _tracks[node.Id] = track;
@@ -457,6 +469,9 @@ namespace TBT5Star
             public bool Present { get; set; }
             public List<double?> In { get; } = [];
             public List<double?> Out { get; } = [];
+
+            /// <summary>Disk I/O operations per second (reads + writes); null where unknown or not a disk.</summary>
+            public List<double?> Ops { get; } = [];
             public long TotalIn { get; set; }
             public long TotalOut { get; set; }
             public double? LinkBytesPerSecond { get; set; }
@@ -468,13 +483,14 @@ namespace TBT5Star
             public ThroughputSeries ToSeries() => new(
                 Id, Label, Icon, Gen, Kind, Path, Present, 1, [.. In], [.. Out], TotalIn, TotalOut,
                 LinkBytesPerSecond, LinkLabel, Operations,
-                Temperature?.Celsius, Temperature?.WarningCelsius, Temperature?.CriticalCelsius, Throttle);
+                Temperature?.Celsius, Temperature?.WarningCelsius, Temperature?.CriticalCelsius, Throttle, [.. Ops]);
         }
 
         private sealed class GroupSum(TopologyNode node, IReadOnlyList<TopologyNode> path, int length)
         {
             private readonly double?[] _in = new double?[length];
             private readonly double?[] _out = new double?[length];
+            private readonly double?[] _ops = new double?[length];
             private int _devices;
             private bool _present;
             private long _totalIn;
@@ -494,12 +510,13 @@ namespace TBT5Star
                 {
                     if (track.In[i] is { } vIn) { _in[i] = (_in[i] ?? 0) + vIn; }
                     if (track.Out[i] is { } vOut) { _out[i] = (_out[i] ?? 0) + vOut; }
+                    if (i < track.Ops.Count && track.Ops[i] is { } vOps) { _ops[i] = (_ops[i] ?? 0) + vOps; }
                 }
             }
 
             public ThroughputSeries ToSeries() => new(
                 node.Id, node.Label, node.Icon, node.Gen, "group", Path, _present, _devices,
-                _in, _out, _totalIn, _totalOut, node.Link?.BytesPerSecond, node.Link?.Label, null);
+                _in, _out, _totalIn, _totalOut, node.Link?.BytesPerSecond, node.Link?.Label, null, Ops: _ops);
         }
     }
 }

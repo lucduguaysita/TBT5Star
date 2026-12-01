@@ -28,6 +28,42 @@
     show();
 })();
 
+// Administrator menu in the navigation bar. It asks the app's window (MainForm) to restart elevated or to
+// remember "Always start as administrator", over WebView2's message channel; in an ordinary browser there
+// is no such channel, so the menu stays hidden.
+(() => {
+    'use strict';
+
+    const item = document.getElementById('admin-menu-item');
+    const host = window.chrome?.webview;
+    if (!item || !host) { return; }
+    item.hidden = false;
+
+    const always = document.getElementById('admin-always');
+    const error = document.getElementById('admin-error');
+    const setAlways = on => always.setAttribute('aria-checked', String(on));
+
+    const restart = () => host.postMessage({ type: 'restart-admin' });
+    document.getElementById('admin-restart')?.addEventListener('click', restart);
+    // Other "Restart as administrator" links on the pages (hidden in a browser, like the menu).
+    document.querySelectorAll('[data-admin-restart]').forEach(button => {
+        button.hidden = false;
+        button.addEventListener('click', restart);
+    });
+    always.addEventListener('click', () => {
+        const on = always.getAttribute('aria-checked') !== 'true';
+        setAlways(on);
+        host.postMessage({ type: 'always-admin', value: on });
+    });
+
+    // The window's answer: the setting as saved, and whether saving worked.
+    host.addEventListener('message', e => {
+        if (e.data?.type !== 'admin-state') { return; }
+        setAlways(e.data.always);
+        error.hidden = e.data.saved;
+    });
+})();
+
 // Live notifications from the app (server-sent events): "devices" when the USB picture changed,
 // "log" with each new device log entry. tb5Live.on(type, handler) opens the connection on first use.
 window.tb5Live = (() => {

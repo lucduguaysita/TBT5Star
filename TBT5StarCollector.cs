@@ -27,6 +27,10 @@ namespace TBT5Star
             public uint PciLinkSpeed { get; init; }
             public uint PciLinkWidth { get; init; }
 
+            /// <summary>USB4 routers: the upstream link's speed and width codes (see LinkSpeeds.ForUsb4Link). 0 otherwise.</summary>
+            public uint Usb4LinkSpeed { get; init; }
+            public uint Usb4LinkWidth { get; init; }
+
             /// <summary>Driver registry key ("{class-guid}\0007"), read only for network adapters.</summary>
             public string Driver { get; init; } = string.Empty;
             public Node? Parent { get; init; }
@@ -297,11 +301,13 @@ namespace TBT5Star
 
             if (n.ServiceIs("Usb4DeviceRouter"))
             {
-                // A USB4 link runs at the speed of the slower end, so walk up through the routers to the host.
+                // The slowest link between this router and the host: each router's negotiated upstream link when
+                // Windows gives it, otherwise the router's own maximum (from its name) as the best guess.
                 LinkSpeed? link = null;
                 for (Node? r = n; r is not null && r.ServiceIs("Usb4DeviceRouter"); r = r.Parent)
                 {
-                    link = LinkSpeed.Min(link, LinkSpeeds.ForUsb4Router(r.Name));
+                    LinkSpeed? max = LinkSpeeds.ForUsb4Router(r.Name);
+                    link = LinkSpeed.Min(link, LinkSpeeds.ForUsb4Link(r.Usb4LinkSpeed, r.Usb4LinkWidth, max) ?? max);
                 }
 
                 return link;
@@ -394,6 +400,7 @@ namespace TBT5Star
                 string id = GetString(inst, NativeMethods.InstanceId);
                 bool isUsb = id.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase);
                 bool isPci = id.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase);
+                bool isUsb4 = id.StartsWith(@"USB4\", StringComparison.OrdinalIgnoreCase);
 
                 Node node = new()
                 {
@@ -401,6 +408,8 @@ namespace TBT5Star
                     Address = isUsb ? GetUInt32(inst, NativeMethods.Address) : 0,
                     PciLinkSpeed = isPci ? GetUInt32(inst, NativeMethods.PciCurrentLinkSpeed) : 0,
                     PciLinkWidth = isPci ? GetUInt32(inst, NativeMethods.PciCurrentLinkWidth) : 0,
+                    Usb4LinkSpeed = isUsb4 ? GetUInt32(inst, NativeMethods.Usb4CurrentLinkSpeed) : 0,
+                    Usb4LinkWidth = isUsb4 ? GetUInt32(inst, NativeMethods.Usb4NegotiatedLinkWidth) : 0,
                     Name = PickName(busName, pnpName),
                     Class = cls,
                     Service = GetString(inst, NativeMethods.Service),
@@ -488,6 +497,12 @@ namespace TBT5Star
             private static readonly Guid PciFmtid = new("3ab22e31-8264-4b4e-9af5-a8d2d8e33e62");
             public static readonly DevPropKey PciCurrentLinkSpeed = new(PciFmtid, 9);
             public static readonly DevPropKey PciCurrentLinkWidth = new(PciFmtid, 10);
+
+            // Set by Windows' USB4 driver on each router's device node (undocumented, readable by any user):
+            // 20 = the upstream link's speed code, 21 = its width code. Matched against the driver's own trace events.
+            private static readonly Guid Usb4Fmtid = new("5df7e321-1c1b-4ce2-b4fa-55f4a5bc2cb6");
+            public static readonly DevPropKey Usb4CurrentLinkSpeed = new(Usb4Fmtid, 20);
+            public static readonly DevPropKey Usb4NegotiatedLinkWidth = new(Usb4Fmtid, 21);
 
             [DllImport("CfgMgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

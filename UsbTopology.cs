@@ -40,7 +40,15 @@ namespace TBT5Star
 
         /// <summary>That link in bits/s, for colouring the line to this node; null when unknown.</summary>
         public double? LinkBits => Link?.BytesPerSecond * 8;
+
+        /// <summary>The cable into this node, when Windows' USB4 driver identified it (administrator only).</summary>
+        public TopologyCable? Cable { get; set; }
     }
+
+    /// <summary>An identified cable, for highlighting the line it is and describing it on hover.</summary>
+    /// <param name="Description">The link and cable facts, one per line.</param>
+    /// <param name="NeedsAttention">The link runs slower than both ends support.</param>
+    public sealed record TopologyCable(string Description, bool NeedsAttention);
 
     /// <summary>
     /// Turns a <see cref="UsbReport"/> into a star topology centred on the host. Plumbing that's
@@ -100,6 +108,22 @@ namespace TBT5Star
             }
 
             return host;
+        }
+
+        /// <summary>Puts each identified USB4 cable on the dock or device it connects (the line into that node).</summary>
+        public static void AttachCables(TopologyNode root, IEnumerable<Usb4Link> links)
+        {
+            Dictionary<string, Usb4Link> byRouter = links
+                .Where(l => l.CableIdentified)
+                .GroupBy(l => l.InstanceId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            foreach ((TopologyNode node, _) in Descendants(root))
+            {
+                if (byRouter.TryGetValue(node.Id, out Usb4Link? link))
+                {
+                    node.Cable = new TopologyCable(link.Description, link.NeedsAttention);
+                }
+            }
         }
 
         /// <summary>Every node below the host, with the chain of nodes between the host and it.</summary>

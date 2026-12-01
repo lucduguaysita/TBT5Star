@@ -17,6 +17,12 @@ html {
 .theme-check { width: 1em; height: 1em; flex: none; visibility: hidden; }
 .dropdown-item.active .theme-check { visibility: visible; }
 
+/* Administrator menu: an amber shield while elevated; a tick on "Always start as administrator" when set. */
+.admin-icon.admin-on { color: var(--bs-warning); }
+.admin-dropdown { width: 19rem; }
+.admin-dropdown small { display: block; white-space: normal; }
+.dropdown-item[aria-checked="true"] .theme-check { visibility: visible; }
+
 /* Light / dark colours. The layout sets data-bs-theme from the Windows / Edge setting;
    every colour below is a token so each mode is chosen, not flipped. */
 :root, [data-bs-theme="light"] {
@@ -41,6 +47,7 @@ html {
   /* Throughput charts: categorical slots 1 (blue) and 2 (orange) of the dataviz reference palette. */
   --series-in: #257de0;
   --series-out: #f47230;
+  --series-ops: #7b4fc9;
   --chart-grid: #e7e7e7;
   --chart-axis: #c2c2c2;
   --ink-primary: #191919;
@@ -62,6 +69,7 @@ html {
 
   --series-in: #338ced;
   --series-out: #e76624;
+  --series-ops: #a685e8;
   --chart-grid: #343a40;
   --chart-axis: #545b62;
   --ink-primary: #efefef;
@@ -170,6 +178,15 @@ body {
 .topo-speed-unknown { --speed: var(--link-speed-unknown); }
 .topo-edge { stroke: var(--speed); }
 
+/* A cable the USB4 driver identified: thicker, with a soft halo in its speed colour (amber when it holds the
+   link back), and a wide invisible line on top to hover for its details. */
+.topo-edge.cable { stroke-width: 4; }
+.topo-cable-halo { fill: none; stroke: var(--speed); stroke-width: 14; stroke-linecap: round; opacity: 0.38; }
+.topo-cable-halo.attention { stroke: var(--bs-warning); opacity: 0.55; }
+.topo-edge-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: help; outline: none; }
+.topo-edge-hit:hover, .topo-edge-hit:focus { stroke: var(--bs-body-color); opacity: 0.08; }
+.topo-legend i.cable { height: 4px; background: var(--link-speed-5); box-shadow: 0 0 0 4px color-mix(in srgb, var(--link-speed-5) 38%, transparent); }
+
 .topo-node { outline: none; }
 .topo-disc { fill: var(--bs-body-bg); stroke: var(--gen); stroke-width: 2.5; }
 .topo-node.depth-0 .topo-disc { fill: var(--topo-host-fill); stroke: var(--topo-host-fill); }
@@ -256,6 +273,13 @@ body {
 .tp-dot { stroke: var(--bs-card-bg, var(--bs-body-bg)); stroke-width: 2; }
 .tp-dot.tp-in { fill: var(--series-in); }
 .tp-dot.tp-out { fill: var(--series-out); }
+
+/* IOPS on the secondary (right) axis: thinner and dashed so the byte rates stay the main read. */
+.tp-line.tp-ops { stroke: var(--series-ops); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.tp-dot.tp-ops { fill: var(--series-ops); }
+.tp-tick-ops { fill: var(--series-ops); }
+.tp-axis-title { font-weight: 600; }
+.tp-key-ops { background: repeating-linear-gradient(90deg, var(--series-ops) 0 4px, transparent 4px 7px); }
 
 .tp-hit { fill: transparent; cursor: crosshair; }
 .tp-cross-line { stroke: var(--chart-axis); stroke-width: 1; }

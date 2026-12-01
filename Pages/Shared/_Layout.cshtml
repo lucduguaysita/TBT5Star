@@ -46,7 +46,10 @@
             <circle cx="12" cy="12" r="9" />
             <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" />
         </symbol>
-        <symbol id="theme-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="admin-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+            <path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" />
+        </symbol>
+        <symbol id="theme-check"viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M5 12.5l4.5 4.5L19 7.5" />
         </symbol>
     </svg>
@@ -73,6 +76,39 @@
                         </li>
                     </ul>
                     <ul class="navbar-nav">
+                        @* Administrator rights: only shown inside the app's own window, where site.js can reach it. *@
+                        <li class="nav-item dropdown" id="admin-menu-item" hidden
+                            data-elevated="@(Elevation.IsElevated ? "true" : "false")"
+                            data-always="@(AppSettings.Current.AlwaysRunAsAdmin ? "true" : "false")">
+                            <button class="btn btn-link nav-link text-body dropdown-toggle d-flex align-items-center gap-1" id="admin-menu"
+                                    type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                                    aria-label="@(Elevation.IsElevated ? "Running as administrator" : "Administrator rights")">
+                                <svg class="theme-icon admin-icon @(Elevation.IsElevated ? "admin-on" : "")" aria-hidden="true"><use href="#admin-shield"></use></svg>
+                                @if (Elevation.IsElevated)
+                                {
+                                    <span>Administrator</span>
+                                }
+                            </button>
+                            <div class="dropdown-menu dropdown-menu-end admin-dropdown" aria-labelledby="admin-menu">
+                                <div class="px-3 py-1">
+                                    <div class="fw-semibold">@(Elevation.IsElevated ? "Running as administrator" : "Running without administrator rights")</div>
+                                    <small class="text-body-secondary">
+                                        Everything works without administrator rights. A few diagnostics from Windows' USB4 driver need them.
+                                    </small>
+                                </div>
+                                <div class="dropdown-divider"></div>
+                                @if (!Elevation.IsElevated)
+                                {
+                                    <button type="button" class="dropdown-item" id="admin-restart">Restart as administrator&hellip;</button>
+                                }
+                                <button type="button" class="dropdown-item d-flex align-items-center gap-2" id="admin-always" role="menuitemcheckbox"
+                                        aria-checked="@(AppSettings.Current.AlwaysRunAsAdmin ? "true" : "false")">
+                                    Always start as administrator
+                                    <svg class="theme-check ms-auto" aria-hidden="true"><use href="#theme-check"></use></svg>
+                                </button>
+                                <small class="text-danger px-3" id="admin-error" hidden>The setting could not be saved.</small>
+                            </div>
+                        </li>
                         <li class="nav-item dropdown">
                             <button class="btn btn-link nav-link text-body dropdown-toggle d-flex align-items-center gap-1" id="theme-menu"
                                     type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Colour theme">
