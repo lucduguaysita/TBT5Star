@@ -17,9 +17,11 @@ question is usually *"is this running as fast as it should, and if not, why?"*
   code in plain words ("not recognized, code 43").
 - **Topology**: a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
   (USB 1.x, 12 Mbit/s) to blue (above 20 Gbit/s); live read / write rates, drive temperature and throttling
-  appear under each device. Drag to pan, scroll to zoom.
+  appear under each device. Cables Windows' USB4 driver identified are highlighted (amber when they hold the
+  link back); hover one for what it is. Drag to pan, scroll to zoom.
 - **Throughput**: live charts (last minute or last 5 minutes) for every measurable storage device and network
-  adapter, and summed per dock / hub / controller, against the link's theoretical maximum.
+  adapter, and summed per dock / hub / controller, against the link's theoretical maximum, with the drives'
+  I/O operations per second (IOPS) on a second scale.
 - **USB4 / Thunderbolt links**: the speed each dock or device actually negotiated (e.g. *40 Gbit/s, 2 × 20*,
   for a Thunderbolt 5 dock on a 40 Gbit/s port). Run as administrator, it also shows what both ends support
   and what is holding the link back, what the cable is (80 Gbit/s-capable or not, passive or with retimers),
@@ -60,6 +62,12 @@ Two NVMe SSDs in a Thunderbolt 5 dock, against their link maximum, with temperat
 Surprise removals, duplicate disk identifiers and other storage / USB events, matched to the device and the path to it.
 
 ![The device events page](docs/screenshots/events.png)
+
+## Download
+
+Get the latest version from [Releases](https://github.com/lucduguaysita/TBT5Star/releases/latest): unzip
+`TBT5Star-<version>-win-x64.zip` and start `TBT5Star.exe`. Keep it next to its `wwwroot` folder. No .NET
+installation is needed.
 
 ## Requirements
 
@@ -138,6 +146,8 @@ being safely removed.
 | `TBT5StarCollector.cs`, `UsbReport.cs` | Reads the device tree |
 | `UsbTopology.cs`, `DeviceClassifier.cs` | Turns it into the picture shown (what to hide, what each device is) |
 | `LinkSpeeds.cs` | Negotiated USB / PCIe / USB4 link speeds |
+| `Usb4Diagnostics.cs` | USB4 link and cable details from the USB4 driver's trace events (administrator) |
+| `Elevation.cs`, `AppSettings.cs` | Restarting as administrator, and the saved "always start as administrator" setting |
 | `ThroughputProbes.cs`, `ThroughputMonitor.cs` | Throughput, temperature and throttling sampling |
 | `DeviceWatcher.cs`, `DeviceLog.cs`, `LiveEvents.cs` | Plug / unplug detection, the event log, live updates to the pages |
 | `HardwareIds.cs`, `Resources/` | Name lookups in `usb.ids` / `pci.ids` |
