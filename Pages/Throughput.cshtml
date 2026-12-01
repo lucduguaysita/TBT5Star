@@ -1,0 +1,60 @@
+@page
+@{
+    ViewData["Title"] = "Throughput";
+}
+
+<partial name="_DeviceIcons" />
+
+<div class="tp-root">
+    <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-3">
+        <h1 class="h3 mb-0">Throughput</h1>
+        <div class="small text-body-secondary" aria-live="polite">
+            <span class="tp-live-dot" id="tp-dot"></span>
+            <span id="tp-status">Connecting…</span>
+        </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Time window">
+            <input type="radio" class="btn-check" name="tp-window" id="tp-window-60" value="60000" autocomplete="off">
+            <label class="btn btn-outline-secondary" for="tp-window-60">Last minute</label>
+            <input type="radio" class="btn-check" name="tp-window" id="tp-window-300" value="300000" autocomplete="off" checked>
+            <label class="btn btn-outline-secondary" for="tp-window-300">Last 5 minutes</label>
+        </div>
+        <span class="small text-body-secondary">Sampled every second while this page is open.</span>
+    </div>
+
+    <div class="row row-cols-2 row-cols-lg-4 g-2 mb-4" id="tp-tiles">
+        <div class="col"><div class="tp-tile"><div class="tp-tile-label">To the PC now</div><div class="tp-tile-value" id="tp-tile-in">—</div><div class="tp-tile-sub">reads + downloads</div></div></div>
+        <div class="col"><div class="tp-tile"><div class="tp-tile-label">To devices now</div><div class="tp-tile-value" id="tp-tile-out">—</div><div class="tp-tile-sub">writes + uploads</div></div></div>
+        <div class="col"><div class="tp-tile"><div class="tp-tile-label">Peak in window</div><div class="tp-tile-value" id="tp-tile-peak">—</div><div class="tp-tile-sub" id="tp-tile-peak-sub">both directions combined</div></div></div>
+        <div class="col"><div class="tp-tile"><div class="tp-tile-label">Data moved</div><div class="tp-tile-value" id="tp-tile-total">—</div><div class="tp-tile-sub" id="tp-tile-total-sub">since monitoring started</div></div></div>
+    </div>
+
+    <div id="tp-error" class="alert alert-danger" hidden></div>
+
+    <section class="mb-4">
+        <h2 class="h5 border-bottom pb-1">Devices</h2>
+        <div id="tp-empty" class="text-body-secondary" hidden>
+            No measurable USB device is connected. Throughput can be measured for USB and Thunderbolt
+            drives and for USB network adapters: plug one in and it will appear here within a few seconds.
+        </div>
+        <div id="tp-devices"></div>
+    </section>
+
+    <section class="mb-4" id="tp-groups-section" hidden>
+        <h2 class="h5 border-bottom pb-1">Docks, hubs and controllers <small class="text-body-secondary">(sum of the measured devices behind them)</small></h2>
+        <div id="tp-groups"></div>
+    </section>
+
+    <section class="mb-4" id="tp-unmeasured-section" hidden>
+        <h2 class="h5 border-bottom pb-1">Not measured</h2>
+        <p class="small text-body-secondary mb-2">
+            Windows keeps no per-device byte counters for these (input devices, cameras, audio, phones…),
+            so their traffic can't be shown without admin-level USB tracing.
+        </p>
+        <div id="tp-unmeasured" class="d-flex flex-wrap gap-2"></div>
+    </section>
+</div>
+
+<script src="~/js/throughput.js" asp-append-version="true"></script>

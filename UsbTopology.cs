@@ -1,0 +1,197 @@
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace TBT5Star
+{
+    /// <summary>One node of the star picture: the host at the centre, then controllers, then devices.</summary>
+    public sealed class TopologyNode
+    {
+        /// <summary>Windows device instance id ("host" for the computer itself).</summary>
+        public required string Id { get; init; }
+        public required string Label { get; set; }
+        public required string Detail { get; init; }
+        public required string Icon { get; init; }
+
+        /// <summary>USB generation of the controller this hangs off (1-4), 0 for the host.</summary>
+        public int Gen { get; init; }
+
+        /// <summary>Reached through a PCIe tunnel over USB4 / Thunderbolt.</summary>
+        public bool Tunneled { get; init; }
+
+        public List<TopologyNode> Children { get; } = [];
+
+        [JsonIgnore]
+        public DeviceCategory Category { get; init; }
+
+        /// <summary>Byte counters of this device, including those of the parts folded into it.</summary>
+        [JsonIgnore]
+        public List<MeterSource> Meters { get; } = [];
+
+        /// <summary>The link this device is connected with: the theoretical ceiling of its throughput.</summary>
+        [JsonIgnore]
+        public LinkSpeed? Link { get; set; }
+    }
+
+    /// <summary>
+    /// Turns a <see cref="UsbReport"/> into a star topology centred on the host. Plumbing that's
+    /// inside every PC (root hubs, PCIe bridges, the interfaces of multi-function devices, the
+    /// disk object behind a USB drive) is folded away so each node is something you could hold.
+    /// </summary>
+    public static partial class UsbTopology
+    {
+        public const string HostId = "host";
+
+        public static TopologyNode Build(UsbReport report, string hostName)
+        {
+            TopologyNode host = new()
+            {
+                Id = HostId,
+                Label = hostName,
+                Detail = "This computer",
+                Icon = DeviceCategory.Computer.IconId(),
+                Category = DeviceCategory.Computer,
+            };
+
+            Dictionary<string, TopologyNode> byId = new(StringComparer.OrdinalIgnoreCase);
+
+            // Tunneled controllers also appear inside the tunneled PCIe trees, under their dock; draw them there only.
+            foreach (UsbController controller in report.Controllers.Where(c => !c.IsTunneled))
+            {
+                int gen = (int)controller.Generation;
+                TopologyNode node = new()
+                {
+                    Id = controller.InstanceId,
+                    Label = controller.Label,
+                    Detail = $"{controller.Name}\n{controller.InstanceId}",
+                    Icon = DeviceCategory.Controller.IconId(),
+                    Category = DeviceCategory.Controller,
+                    Gen = gen,
+                };
+                host.Children.Add(node);
+                foreach (UsbDevice device in controller.Devices)
+                {
+                    Convert(device, gen, tunneled: false, node, byId);
+                }
+            }
+
+            // Windows lists tunneled PCIe devices under the host's PCIe ports, not under the dock that carries them.
+            // Hang them off the first USB4 dock/device found, which is right for the common one-dock setup.
+            TopologyNode tunnelParent = FindUsb4DeviceRouter(report, byId)
+                ?? host.Children.FirstOrDefault(c => c.Gen == (int)UsbGeneration.Usb4)
+                ?? host;
+
+            // What comes through the tunnel can't go faster than the tunnel: cap it by the dock's USB4 link.
+            LinkSpeed? tunnelCap = tunnelParent.Link is { } usb4 ? LinkSpeeds.TunnelOver(usb4) : null;
+            foreach (UsbDevice device in report.TunneledPcieDevices)
+            {
+                Convert(device, (int)UsbGeneration.Usb4, tunneled: true, tunnelParent, byId, tunnelCap);
+            }
+
+            return host;
+        }
+
+        /// <summary>Every node below the host, with the chain of nodes between the host and it.</summary>
+        public static IEnumerable<(TopologyNode Node, IReadOnlyList<TopologyNode> Path)> Descendants(TopologyNode root)
+        {
+            Stack<(TopologyNode Node, TopologyNode[] Path)> stack = new();
+            stack.Push((root, []));
+            while (stack.Count > 0)
+            {
+                (TopologyNode node, TopologyNode[] path) = stack.Pop();
+                TopologyNode[] childPath = node == root ? [] : [.. path, node];
+                for (int i = node.Children.Count - 1; i >= 0; i--)
+                {
+                    TopologyNode child = node.Children[i];
+                    yield return (child, childPath);
+                    stack.Push((child, childPath));
+                }
+            }
+        }
+
+        // Adds the topology node(s) for `device` under `owner`. Folded-away nodes hand their
+        // children and their byte counters to the nearest node that is drawn.
+        private static void Convert(
+            UsbDevice device, int gen, bool tunneled, TopologyNode owner, Dictionary<string, TopologyNode> byId,
+            LinkSpeed? tunnelCap = null)
+        {
+            if (device.Category == DeviceCategory.Controller)
+            {
+                gen = Enum.GetValues<UsbGeneration>()
+                    .Where(g => UsbController.LabelFor(g) == device.Kind)
+                    .Select(g => (int)g)
+                    .DefaultIfEmpty(gen)
+                    .First();
+            }
+
+            // A dock's own USB controller is an internal detail: show its devices on the dock itself.
+            if (device.IsPassThrough || (tunneled && device.Category == DeviceCategory.Controller))
+            {
+                owner.Meters.AddRange(device.Meters);
+                foreach (UsbDevice child in device.Children)
+                {
+                    Convert(child, gen, tunneled, owner, byId, tunnelCap);
+                }
+
+                return;
+            }
+
+            // A device reachable twice (through its USB4 dock and again as a tunneled PCIe device) is drawn
+            // once. Twice would also make the throughput sampler read its counters twice a second.
+            if (byId.ContainsKey(device.InstanceId))
+            {
+                return;
+            }
+
+            // A PCIe device in a dock is limited by the tunnel as much as by its own lanes.
+            LinkSpeed? link = tunneled && device.Link is { } own && own.Label.StartsWith("PCIe", StringComparison.Ordinal)
+                ? LinkSpeed.Min(own, tunnelCap)
+                : device.Link;
+
+            string roles = device.Roles.Count > 0 ? " · " + string.Join(", ", device.Roles) : string.Empty;
+            string linkText = link is null ? string.Empty : $"\nLink: {link.Label}, up to {LinkSpeeds.Format(link)}";
+            TopologyNode node = new()
+            {
+                Id = device.InstanceId,
+                Label = string.IsNullOrWhiteSpace(device.Name) ? device.Kind : device.Name,
+                Detail = $"{device.Kind}{roles}{(tunneled ? " · via PCIe tunnel" : string.Empty)}{linkText}\n{device.InstanceId}",
+                Link = link,
+                Icon = device.Category.IconId(),
+                Category = device.Category,
+                Gen = gen,
+                Tunneled = tunneled,
+            };
+            node.Meters.AddRange(device.Meters);
+            owner.Children.Add(node);
+            byId[device.InstanceId] = node;
+
+            foreach (UsbDevice child in device.Children)
+            {
+                Convert(child, gen, tunneled, node, byId, tunnelCap);
+            }
+
+            // "USB Mass Storage Device" or "Standard NVM Express Controller" says less than the disk's own model name.
+            if (GenericStorageName().IsMatch(node.Label)
+                && node.Meters.FirstOrDefault(m => m.Kind == MeterKind.Disk) is { } disk)
+            {
+                node.Label = DiskNameSuffix().Replace(disk.Name, string.Empty);
+            }
+        }
+
+        private static TopologyNode? FindUsb4DeviceRouter(UsbReport report, Dictionary<string, TopologyNode> byId)
+        {
+            IEnumerable<UsbDevice> Walk(IEnumerable<UsbDevice> devices) =>
+                devices.SelectMany(d => Walk(d.Children).Prepend(d));
+
+            return Walk(report.Controllers.Where(c => c.Generation == UsbGeneration.Usb4).SelectMany(c => c.Devices))
+                .Where(d => d.Kind == "USB4 / Thunderbolt router")
+                .Select(d => byId.GetValueOrDefault(d.InstanceId))
+                .FirstOrDefault(n => n is not null);
+        }
+
+        [GeneratedRegex(@"mass storage|nvm express controller|\buas\b|attached scsi|^\s*pci device\s*$", RegexOptions.IgnoreCase)]
+        private static partial Regex GenericStorageName();
+
+        [GeneratedRegex(@"\s+(SCSI Disk Device|USB Device|Disk Device)$", RegexOptions.IgnoreCase)]
+        private static partial Regex DiskNameSuffix();
+    }
+}

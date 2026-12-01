@@ -1,0 +1,296 @@
+// Draws the USB star topology: the host at the centre, controllers on the first ring,
+// and everything connected to them on rings further out.
+(() => {
+    'use strict';
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const ARC_PER_NODE = 135;   // px of ring each node needs so labels don't collide
+    const MIN_RING_STEP = 170;  // px between rings
+    const NODE_RADIUS = { 0: 36, 1: 24 };
+    const DEVICE_RADIUS = 26;
+    const LABEL_CHARS = 18;
+    const MAX_SCALE = 2.5;
+    const MIN_SCALE = 0.2;
+
+    const dataEl = document.getElementById('topology-data');
+    const canvas = document.getElementById('topology');
+    if (!dataEl || !canvas) { return; }
+
+    const data = JSON.parse(dataEl.textContent);
+    const showEmpty = document.getElementById('topo-show-empty');
+    let scale = null;   // px per layout unit; null = fit to the window
+    let center = null;  // layout point shown in the middle of the canvas; null = middle of the drawing
+    let bounds = { x: 0, y: 0, width: 0, height: 0 };
+
+    // Copy the tree with depth info, hiding controllers with nothing plugged in unless asked.
+    function prepare(node, depth) {
+        const children = (node.children || [])
+            .filter(c => depth !== 0 || showEmpty.checked || (c.children && c.children.length > 0))
+            .map(c => prepare(c, depth + 1));
+        return { ...node, depth, children };
+    }
+
+    // How much angle (at a ring step of 1px) a subtree needs: enough for its own node
+    // on its ring, or for all its descendants, whichever is more.
+    function measure(n) {
+        const sum = n.children.reduce((s, c) => s + measure(c), 0);
+        n.need = n.depth === 0 ? sum : Math.max(sum, ARC_PER_NODE / n.depth);
+        return n.need;
+    }
+
+    function place(n, a0, a1, step) {
+        n.angle = (a0 + a1) / 2;
+        n.radius = n.depth * step;
+        n.x = n.radius * Math.cos(n.angle);
+        n.y = n.radius * Math.sin(n.angle);
+
+        const total = n.children.reduce((s, c) => s + c.need, 0);
+        let a = a0;
+        for (const c of n.children) {
+            const span = (a1 - a0) * (c.need / total);
+            place(c, a, a + span, step);
+            a += span;
+        }
+    }
+
+    function all(n, into = []) {
+        into.push(n);
+        n.children.forEach(c => all(c, into));
+        return into;
+    }
+
+    function el(name, attrs = {}, parent = null) {
+        const e = document.createElementNS(SVG_NS, name);
+        for (const [k, v] of Object.entries(attrs)) { e.setAttribute(k, v); }
+        if (parent) { parent.appendChild(e); }
+        return e;
+    }
+
+    function wrap(text) {
+        const words = (text || '').trim().split(/\s+/);
+        const lines = [''];
+        for (const w of words) {
+            const cur = lines[lines.length - 1];
+            if (!cur) { lines[lines.length - 1] = w; }
+            else if ((cur + ' ' + w).length <= LABEL_CHARS) { lines[lines.length - 1] = cur + ' ' + w; }
+            else { lines.push(w); }
+        }
+        if (lines.length > 2) {
+            lines.length = 2;
+            lines[1] = lines[1].slice(0, LABEL_CHARS - 1) + '…';
+        }
+        return lines.map(l => (l.length > LABEL_CHARS + 2 ? l.slice(0, LABEL_CHARS) + '…' : l));
+    }
+
+    // Curved spoke from parent to child that bends along the rings, like d3.linkRadial.
+    function spoke(p, c) {
+        if (p.depth === 0) { return `M0,0L${c.x},${c.y}`; }
+        const mid = (p.radius + c.radius) / 2;
+        const c1 = [mid * Math.cos(p.angle), mid * Math.sin(p.angle)];
+        const c2 = [mid * Math.cos(c.angle), mid * Math.sin(c.angle)];
+        return `M${p.x},${p.y}C${c1}  ${c2} ${c.x},${c.y}`;
+    }
+
+    function render() {
+        const root = prepare(data, 0);
+        const total = measure(root);
+        const step = Math.max(MIN_RING_STEP, total / (2 * Math.PI));
+        place(root, -Math.PI / 2, 1.5 * Math.PI, step);
+        const nodes = all(root);
+
+        // Frame the nodes, but never less than the first ring, so the host stays the
+        // visual centre; leave room for labels under and beside the outer nodes.
+        const pad = { x: 95, top: 45, bottom: 75 };
+        const minX = Math.min(-step, ...nodes.map(n => n.x)) - pad.x;
+        const maxX = Math.max(step, ...nodes.map(n => n.x)) + pad.x;
+        const minY = Math.min(-step, ...nodes.map(n => n.y)) - pad.top;
+        const maxY = Math.max(step, ...nodes.map(n => n.y)) + pad.bottom;
+        bounds = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+
+        const svg = el('svg', {
+            role: 'img',
+            'aria-label': 'USB topology centred on this computer',
+        });
+
+        // Faint guide rings.
+        const maxDepth = Math.max(...nodes.map(n => n.depth));
+        for (let d = 1; d <= maxDepth; d++) {
+            el('circle', { r: d * step, class: 'topo-ring' }, svg);
+        }
+
+        const edges = el('g', {}, svg);
+        for (const n of nodes) {
+            for (const c of n.children) {
+                el('path', {
+                    d: spoke(n, c),
+                    class: `topo-edge topo-gen-${c.gen}${c.tunneled ? ' tunneled' : ''}${n.depth === 0 ? ' trunk' : ''}`,
+                }, edges);
+            }
+        }
+
+        for (const n of nodes) {
+            const r = NODE_RADIUS[n.depth] ?? DEVICE_RADIUS;
+            const g = el('g', {
+                class: `topo-node topo-gen-${n.gen} depth-${Math.min(n.depth, 2)}`,
+                transform: `translate(${n.x},${n.y})`,
+                tabindex: '0',
+                'data-id': n.id,
+            }, svg);
+            el('title', {}, g).textContent = `${n.label}\n${n.detail}`;
+            el('circle', { r, class: 'topo-disc' }, g);
+            const icon = r * 1.15;
+            el('use', { href: `#${n.icon}`, x: -icon / 2, y: -icon / 2, width: icon, height: icon, class: 'topo-icon' }, g);
+
+            const text = el('text', { y: r + 15, class: 'topo-label' }, g);
+            const lines = wrap(n.label);
+            lines.forEach((line, i) => {
+                el('tspan', { x: 0, dy: i === 0 ? 0 : 13 }, text).textContent = line;
+            });
+            g.dataset.rateY = r + 15 + lines.length * 13;
+        }
+
+        canvas.replaceChildren(svg);
+        sizeCanvas();
+        applyScale();
+        showRates();
+    }
+
+    // ---------- live rates (from the same sampler as the Throughput page) ----------
+
+    let rates = new Map();
+
+    function formatRate(v) {
+        const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+        let i = 0;
+        while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
+        return `${v.toFixed(i === 0 || v >= 100 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function latest(values) {
+        for (let i = values.length - 1; i >= 0 && i >= values.length - 3; i--) {
+            if (values[i] != null) { return values[i]; }
+        }
+        return null;
+    }
+
+    function showRates() {
+        canvas.querySelectorAll('.topo-node').forEach(g => {
+            const rate = rates.get(g.dataset.id);
+            let text = g.querySelector('.topo-rate');
+            if (!rate) { text?.remove(); return; }
+            if (!text) {
+                text = el('text', { y: g.dataset.rateY, class: 'topo-rate' }, g);
+            }
+            text.textContent = rate.in == null && rate.out == null
+                ? 'measuring…'
+                : `↓ ${formatRate(rate.in ?? 0)}  ↑ ${formatRate(rate.out ?? 0)}`;
+        });
+    }
+
+    async function pollRates() {
+        try {
+            const res = await fetch('api/throughput', { cache: 'no-store' });
+            if (res.ok) {
+                const d = await res.json();
+                rates = new Map();
+                for (const s of [...d.devices, ...d.groups]) {
+                    if (s.present) { rates.set(s.id, { in: latest(s.in), out: latest(s.out) }); }
+                }
+                showRates();
+            }
+        } catch { /* keep the last rates; try again next round */ }
+        setTimeout(pollRates, 2000);
+    }
+
+    // ---------- view: the canvas is a fixed window onto the drawing, moved by viewBox ----------
+
+    function fitScale() {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        return Math.min(1.2, w / bounds.width, h / bounds.height);
+    }
+
+    // Size the window to the drawing at fit zoom (so it doesn't leave a big empty box),
+    // within 320px .. 72% of the screen height.
+    function sizeCanvas() {
+        const w = canvas.clientWidth;
+        const s = Math.min(1.2, w / bounds.width);
+        canvas.style.height = `${Math.round(Math.max(320, Math.min(window.innerHeight * 0.72, bounds.height * s)))}px`;
+    }
+
+    function applyScale() {
+        const svg = canvas.querySelector('svg');
+        if (!svg) { return; }
+        const s = scale ?? fitScale();
+        const c = center ?? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        const w = canvas.clientWidth / s, h = canvas.clientHeight / s;
+        svg.setAttribute('viewBox', `${c.x - w / 2} ${c.y - h / 2} ${w} ${h}`);
+    }
+
+    function zoomBy(f) {
+        scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, (scale ?? fitScale()) * f));
+        applyScale();
+    }
+
+    // Drag with the left mouse button (or a finger) to move the view.
+    let drag = null;
+    canvas.addEventListener('pointerdown', e => {
+        if (e.button !== 0) { return; }
+        const s = scale ?? fitScale();
+        const c = center ?? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, s, c };
+        canvas.setPointerCapture(e.pointerId);
+        canvas.classList.add('dragging');
+        e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', e => {
+        if (!drag || e.pointerId !== drag.id) { return; }
+        if (scale === null) { scale = drag.s; } // freeze the zoom once the user takes control
+        center = { x: drag.c.x - (e.clientX - drag.x) / drag.s, y: drag.c.y - (e.clientY - drag.y) / drag.s };
+        applyScale();
+    });
+    const endDrag = e => {
+        if (!drag || e.pointerId !== drag.id) { return; }
+        drag = null;
+        canvas.classList.remove('dragging');
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+
+    // Scroll wheel zooms around the point under the pointer, like a map.
+    canvas.addEventListener('wheel', e => {
+        e.preventDefault(); // zoom the drawing, not scroll the page
+        const s = scale ?? fitScale();
+        const c = center ?? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        const rect = canvas.getBoundingClientRect();
+        const dx = e.clientX - rect.left - canvas.clientWidth / 2;
+        const dy = e.clientY - rect.top - canvas.clientHeight / 2;
+        const point = { x: c.x + dx / s, y: c.y + dy / s };    // layout point under the pointer
+
+        const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1; // line / page scrolling to px
+        const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, s * Math.exp(-e.deltaY * lines * 0.0015)));
+        scale = next;
+        center = { x: point.x - dx / next, y: point.y - dy / next }; // keep that point under the pointer
+        applyScale();
+    }, { passive: false });
+
+    document.getElementById('topo-zoom-in')?.addEventListener('click', () => zoomBy(1.25));
+    document.getElementById('topo-zoom-out')?.addEventListener('click', () => zoomBy(0.8));
+
+    // The switch only matters when some controller has nothing plugged in: say how many, and grey it
+    // out when there are none (otherwise it looks broken on a PC where every port is in use).
+    const emptyCount = (data.children || []).filter(c => !c.children || c.children.length === 0).length;
+    const emptyLabel = document.querySelector('label[for="topo-show-empty"]');
+    if (emptyLabel) {
+        emptyLabel.textContent = `Show empty controllers (${emptyCount})`;
+    }
+    if (emptyCount === 0) {
+        showEmpty.disabled = true;
+        showEmpty.closest('.form-check')?.setAttribute('title', 'Every USB controller has something connected');
+    }
+    document.getElementById('topo-zoom-fit')?.addEventListener('click', () => { scale = null; center = null; applyScale(); });
+    showEmpty.addEventListener('change', () => { scale = null; center = null; render(); });
+    window.addEventListener('resize', () => { sizeCanvas(); applyScale(); });
+
+    render();
+    pollRates();
+})();

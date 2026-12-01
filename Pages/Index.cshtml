@@ -1,0 +1,86 @@
+﻿@page
+@model IndexModel
+@using TBT5Star
+@{
+    ViewData["Title"] = "USB devices";
+    UsbGeneration[] generations = [UsbGeneration.Usb4, UsbGeneration.Usb3, UsbGeneration.Usb2, UsbGeneration.Usb1];
+}
+
+<partial name="_DeviceIcons" />
+
+<div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-3">
+    <h1 class="h3 mb-0">USB controllers and devices</h1>
+    <div class="text-body-secondary small">
+        Snapshot taken @Model.Report.CollectedAt.ToString("HH:mm:ss") ·
+        <a asp-page="/Index">Refresh</a>
+    </div>
+</div>
+
+@if (Model.Report.Error is not null)
+{
+    <div class="alert alert-danger">@Model.Report.Error</div>
+}
+else
+{
+    <div class="row row-cols-2 row-cols-md-4 g-2 mb-4">
+        @foreach (var gen in generations)
+        {
+            var group = Model.ControllersOf(gen).ToList();
+            <div class="col">
+                <a class="card h-100 text-decoration-none usb-summary usb-gen-@((int)gen)" href="#usb@((int)gen)">
+                    <div class="card-body py-2">
+                        <div class="small text-body-secondary">@(gen == UsbGeneration.Usb4 ? "USB4 / Thunderbolt" : $"USB {(int)gen}")</div>
+                        <div class="fs-5 fw-semibold text-body">@group.Count @(group.Count == 1 ? "controller" : "controllers")</div>
+                        @{ int deviceCount = IndexModel.CountDevices(group.SelectMany(c => c.Devices)); }
+                        <div class="small text-body-secondary">@deviceCount @(deviceCount == 1 ? "device" : "devices")</div>
+                    </div>
+                </a>
+            </div>
+        }
+    </div>
+
+    @foreach (var gen in generations)
+    {
+        var group = Model.ControllersOf(gen).ToList();
+        <section id="usb@((int)gen)" class="mb-4">
+            <h2 class="h5 border-bottom pb-1">@UsbController.LabelFor(gen)s</h2>
+            @if (group.Count == 0)
+            {
+                <p class="text-body-secondary fst-italic">None found.</p>
+            }
+            @foreach (var controller in group)
+            {
+                <div class="card mb-2 usb-controller usb-gen-@((int)gen)">
+                    <div class="card-header d-flex flex-wrap align-items-center gap-2" title="@controller.InstanceId">
+                        <span class="fw-semibold">@controller.Name</span>
+                        @if (controller.IsTunneled)
+                        {
+                            <span class="badge text-bg-warning">tunneled over USB4</span>
+                        }
+                    </div>
+                    <div class="card-body py-2">
+                        @if (controller.Devices.Count == 0)
+                        {
+                            <span class="text-body-secondary fst-italic small">Nothing connected.</span>
+                        }
+                        <partial name="_UsbDeviceTree" model="controller.Devices" />
+                    </div>
+                </div>
+            }
+        </section>
+    }
+
+    <section class="mb-4">
+        <h2 class="h5 border-bottom pb-1">External PCIe devices <small class="text-body-secondary">(tunneled through USB4 / Thunderbolt)</small></h2>
+        @if (Model.Report.TunneledPcieDevices.Count == 0)
+        {
+            <p class="text-body-secondary fst-italic">None found.</p>
+        }
+        else
+        {
+            <div class="card"><div class="card-body py-2">
+                <partial name="_UsbDeviceTree" model="Model.Report.TunneledPcieDevices" />
+            </div></div>
+        }
+    </section>
+}

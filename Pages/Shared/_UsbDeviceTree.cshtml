@@ -1,0 +1,22 @@
+@model IReadOnlyList<TBT5Star.UsbDevice>
+@* Renders a device list and, recursively, everything connected below it. *@
+@if (Model.Count > 0)
+{
+    <ul class="usb-tree">
+        @foreach (var device in Model)
+        {
+            <li>
+                <span class="usb-node" title="@device.InstanceId">
+                    <svg class="usb-icon" aria-hidden="true"><use href="#@device.Category.IconId()"></use></svg>
+                    <span class="usb-kind">@device.Kind</span>
+                    <span class="usb-name">@device.Name</span>
+                    @foreach (var role in device.Roles)
+                    {
+                        <span class="badge rounded-pill bg-body-tertiary text-body border usb-role">@role</span>
+                    }
+                </span>
+                <partial name="_UsbDeviceTree" model="device.Children" />
+            </li>
+        }
+    </ul>
+}

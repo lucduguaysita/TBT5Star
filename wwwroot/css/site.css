@@ -1,0 +1,275 @@
+html {
+  font-size: 14px;
+}
+
+@media (min-width: 768px) {
+  html {
+    font-size: 16px;
+  }
+}
+
+.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
+  box-shadow: 0 0 0 0.1rem var(--bs-body-bg), 0 0 0 0.25rem #258cfb;
+}
+
+/* Theme menu */
+.theme-icon { width: 1.05em; height: 1.05em; flex: none; }
+.theme-check { width: 1em; height: 1em; flex: none; visibility: hidden; }
+.dropdown-item.active .theme-check { visibility: visible; }
+
+/* Light / dark colours. The layout sets data-bs-theme from the Windows / Edge setting;
+   every colour below is a token so each mode is chosen, not flipped. */
+:root, [data-bs-theme="light"] {
+  --usb-gen-0: #495057;
+  --usb-gen-1: #6c757d;
+  --usb-gen-2: #198754;
+  --usb-gen-3: #0d6efd;
+  --usb-gen-4: #6f42c1;
+  --usb-gen-ink: #fff;          /* icon on a filled generation disc */
+  --topo-host-fill: #212529;
+  --topo-host-ink: #fff;
+
+  /* Throughput charts: categorical slots 1 (blue) and 2 (orange) of the dataviz reference palette. */
+  --series-in: #257de0;
+  --series-out: #f47230;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
+  --ink-primary: #191919;
+  --ink-secondary: #666666;
+}
+
+[data-bs-theme="dark"] {
+  --usb-gen-0: #adb5bd;
+  --usb-gen-1: #adb5bd;
+  --usb-gen-2: #75b798;
+  --usb-gen-3: #6ea8fe;
+  --usb-gen-4: #a98eda;
+  --usb-gen-ink: #16191c;
+  --topo-host-fill: #e9ecef;
+  --topo-host-ink: #16191c;
+
+  --series-in: #338ced;
+  --series-out: #e76624;
+  --chart-grid: #343a40;
+  --chart-axis: #545b62;
+  --ink-primary: #efefef;
+  --ink-secondary: #9c9c9c;
+}
+
+html {
+  position: relative;
+  min-height: 100%;
+}
+
+body {
+  margin-bottom: 60px;
+}
+
+.form-floating > .form-control-plaintext::placeholder, .form-floating > .form-control::placeholder {
+  color: var(--bs-secondary-color);
+  text-align: end;
+}
+
+.form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
+  text-align: start;
+}
+/* USB topology page */
+.usb-gen-4 { border-left: 4px solid var(--usb-gen-4); }
+.usb-gen-3 { border-left: 4px solid var(--usb-gen-3); }
+.usb-gen-2 { border-left: 4px solid var(--usb-gen-2); }
+.usb-gen-1 { border-left: 4px solid var(--usb-gen-1); }
+
+.usb-summary:hover { background-color: var(--bs-tertiary-bg); }
+
+.usb-tree {
+  list-style: none;
+  margin: 0;
+  padding-left: 1.1rem;
+  border-left: 1px dashed var(--bs-border-color);
+}
+
+.card-body > .usb-tree {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.usb-tree li { padding: 0.15rem 0; }
+
+.usb-node {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.usb-kind {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--bs-secondary-color);
+}
+
+.usb-role { font-weight: normal; }
+
+/* Device icons */
+.usb-icon {
+  width: 1.15em;
+  height: 1.15em;
+  align-self: center;
+  color: var(--bs-body-color);
+  flex: none;
+}
+
+/* Topology view */
+.topo-canvas {
+  overflow: hidden;
+  background: var(--bs-body-bg);
+  cursor: grab;
+  touch-action: none;   /* let a finger drag the view instead of scrolling the page */
+  user-select: none;
+}
+
+.topo-canvas.dragging { cursor: grabbing; }
+
+.topo-canvas svg { display: block; width: 100%; height: 100%; }
+
+.topo-legend { display: inline-flex; align-items: center; gap: 0.35rem; }
+.topo-legend i { display: inline-block; width: 1.4rem; height: 4px; border-radius: 2px; }
+.topo-legend i.dashed { background: repeating-linear-gradient(90deg, var(--usb-gen-4) 0 5px, transparent 5px 9px); }
+
+.topo-ring { fill: none; stroke: var(--bs-border-color); stroke-dasharray: 2 6; }
+
+.topo-edge { fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.75; }
+.topo-edge.trunk { stroke-width: 3.5; }
+.topo-edge.tunneled { stroke-dasharray: 7 5; }
+
+.topo-gen-0 { --gen: var(--usb-gen-0); }
+.topo-gen-1 { --gen: var(--usb-gen-1); }
+.topo-gen-2 { --gen: var(--usb-gen-2); }
+.topo-gen-3 { --gen: var(--usb-gen-3); }
+.topo-gen-4 { --gen: var(--usb-gen-4); }
+.topo-edge { stroke: var(--gen); }
+
+.topo-node { outline: none; }
+.topo-disc { fill: var(--bs-body-bg); stroke: var(--gen); stroke-width: 2.5; }
+.topo-node.depth-0 .topo-disc { fill: var(--topo-host-fill); stroke: var(--topo-host-fill); }
+.topo-node.depth-0 .topo-icon { color: var(--topo-host-ink); }
+.topo-node.depth-1 .topo-disc { fill: var(--gen); }
+.topo-node.depth-1 .topo-icon { color: var(--usb-gen-ink); }
+.topo-icon { color: var(--bs-body-color); }
+.topo-node:hover .topo-disc, .topo-node:focus .topo-disc { stroke-width: 4; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .25)); }
+
+.topo-label {
+  font-size: 11px;
+  text-anchor: middle;
+  fill: var(--bs-body-color);
+  paint-order: stroke;
+  stroke: var(--bs-body-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.topo-node.depth-0 .topo-label { font-size: 13px; font-weight: 600; }
+
+/* Throughput page (colours are the tokens at the top of this file) */
+.tp-stale { opacity: 0.6; transition: opacity .3s; }
+
+.tp-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #adb5bd;
+  margin-right: 0.3rem;
+  vertical-align: middle;
+}
+.tp-live-dot.live { background: #0aac23; animation: tp-pulse 2s ease-in-out infinite; }
+@keyframes tp-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .tp-live-dot.live { animation: none; } }
+
+.tp-tile {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.85rem;
+  height: 100%;
+  background: var(--bs-body-bg);
+}
+.tp-tile-label { font-size: 0.8rem; color: var(--ink-secondary); }
+.tp-tile-value { font-size: 1.5rem; font-weight: 600; color: var(--ink-primary); line-height: 1.3; }
+.tp-tile-sub { font-size: 0.75rem; color: var(--ink-secondary); }
+
+.tp-card.tp-absent { opacity: 0.65; }
+
+.tp-legend { display: flex; flex-wrap: wrap; gap: 1rem; font-size: 0.8rem; color: var(--ink-secondary); margin-bottom: 0.25rem; }
+.tp-legend-item { display: inline-flex; align-items: center; gap: 0.35rem; }
+
+.tp-key { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 0.35rem; }
+.tp-key-in { background: var(--series-in); }
+.tp-key-out { background: var(--series-out); }
+.tp-key-max { background: repeating-linear-gradient(90deg, var(--ink-secondary) 0 4px, transparent 4px 7px); }
+
+/* Theoretical link maximum: a recessive dashed reference line, not a data series. */
+.tp-max-line { stroke: var(--ink-secondary); stroke-width: 1.25; stroke-dasharray: 5 4; }
+.tp-max-label {
+  font-size: 11px;
+  fill: var(--ink-secondary);
+  paint-order: stroke;
+  stroke: var(--bs-card-bg, var(--bs-body-bg));
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.tp-chart { position: relative; outline: none; overflow-x: auto; min-height: 180px; }
+.tp-chart:focus-visible { box-shadow: 0 0 0 0.2rem rgba(37, 125, 224, .35); border-radius: 4px; }
+.tp-svg { display: block; font-variant-numeric: tabular-nums; }
+
+.tp-grid { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.tp-axis { stroke: var(--chart-axis); stroke-width: 1; shape-rendering: crispEdges; }
+.tp-tick { font-size: 11px; fill: var(--ink-secondary); }
+.tp-end-label { font-size: 11px; fill: var(--ink-primary); font-variant-numeric: tabular-nums; }
+
+.tp-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tp-area { stroke: none; opacity: 0.1; }
+.tp-line.tp-in { stroke: var(--series-in); }
+.tp-line.tp-out { stroke: var(--series-out); }
+.tp-area.tp-in { fill: var(--series-in); }
+.tp-area.tp-out { fill: var(--series-out); }
+.tp-dot { stroke: var(--bs-card-bg, var(--bs-body-bg)); stroke-width: 2; }
+.tp-dot.tp-in { fill: var(--series-in); }
+.tp-dot.tp-out { fill: var(--series-out); }
+
+.tp-hit { fill: transparent; cursor: crosshair; }
+.tp-cross-line { stroke: var(--chart-axis); stroke-width: 1; }
+
+.tp-tooltip {
+  position: absolute;
+  top: 8px;
+  width: 170px;
+  pointer-events: none;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color-translucent);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .15);
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+}
+.tp-tip-time { color: var(--ink-secondary); margin-bottom: 0.15rem; }
+.tp-tip-row { display: flex; align-items: center; gap: 0.4rem; }
+.tp-tip-row strong { color: var(--ink-primary); font-variant-numeric: tabular-nums; }
+.tp-tip-row .tp-key { margin-right: 0; }
+
+.tp-stats { font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.tp-stats thead th { font-weight: 600; white-space: nowrap; }
+
+.tp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 999px;
+  padding: 0.15rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+/* Live rates on the topology */
+.topo-rate { font-size: 10.5px; text-anchor: middle; fill: var(--bs-body-color); font-variant-numeric: tabular-nums;
+  paint-order: stroke; stroke: var(--bs-body-bg); stroke-width: 3px; stroke-linejoin: round; }

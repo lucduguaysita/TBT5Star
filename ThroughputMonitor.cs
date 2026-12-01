@@ -1,0 +1,422 @@
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+
+namespace TBT5Star
+{
+    /// <summary>One device, or one dock / hub / controller summing the devices behind it.</summary>
+    /// <param name="Kind">"disk", "network", "mixed", or "group" for a dock / hub / controller.</param>
+    /// <param name="In">Bytes/s toward the PC (read / received), one value per entry of <see cref="ThroughputSnapshot.Times"/>; null when unplugged.</param>
+    /// <param name="Out">Bytes/s toward the device (written / sent).</param>
+    /// <param name="TotalIn">Bytes toward the PC since monitoring started.</param>
+    /// <param name="LinkBytesPerSecond">Theoretical maximum of the link, per direction: the network link speed for an
+    /// adapter, the negotiated USB / PCIe / USB4 link for anything else. Null when unknown.</param>
+    /// <param name="LinkLabel">What that link is: "USB 3.2 Gen 2 (10 Gbit/s)", "PCIe 4.0 ×4", "Network link (1 Gbit/s)".</param>
+    /// <param name="Operations">Current I/O operations per second (disks) or packets per second (network).</param>
+    public sealed record ThroughputSeries(
+        string Id,
+        string Label,
+        string Icon,
+        int Gen,
+        string Kind,
+        string Path,
+        bool Present,
+        int DeviceCount,
+        IReadOnlyList<double?> In,
+        IReadOnlyList<double?> Out,
+        long TotalIn,
+        long TotalOut,
+        double? LinkBytesPerSecond,
+        string? LinkLabel,
+        double? Operations);
+
+    public sealed record UnmeasuredDevice(string Label, string Icon);
+
+    /// <param name="Times">Sample times (Unix ms), oldest first.</param>
+    public sealed record ThroughputSnapshot(
+        string? Error,
+        int IntervalMs,
+        long StartedAt,
+        IReadOnlyList<long> Times,
+        IReadOnlyList<ThroughputSeries> Devices,
+        IReadOnlyList<ThroughputSeries> Groups,
+        IReadOnlyList<UnmeasuredDevice> Unmeasured);
+
+    /// <summary>
+    /// Samples the byte counters of every measurable USB / USB4 device once a second and keeps
+    /// the last five minutes. It only runs while someone is looking (a request in the last 30 s),
+    /// and re-reads the device tree every few seconds to follow plugs and unplugs.
+    /// </summary>
+    public sealed class ThroughputMonitor(TBT5StarCollector collector, ILogger<ThroughputMonitor> logger) : BackgroundService
+    {
+        public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+        private const int Capacity = 300;                       // 5 minutes at 1 sample/s
+        private static readonly TimeSpan RescanEvery = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan IdleAfter = TimeSpan.FromSeconds(30);
+
+        private static readonly HashSet<DeviceCategory> Infrastructure =
+            [DeviceCategory.Computer, DeviceCategory.Controller, DeviceCategory.Hub, DeviceCategory.Dock];
+
+        private readonly object _gate = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly List<long> _times = [];
+        private readonly Dictionary<string, Track> _tracks = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, MeterReading> _last = new(StringComparer.OrdinalIgnoreCase);
+
+        private List<(TopologyNode Node, IReadOnlyList<TopologyNode> Path)> _metered = [];
+        private List<UnmeasuredDevice> _unmeasured = [];
+        private string? _error;
+        private long _startedAt;
+        private TimeSpan _lastSample;
+        private TimeSpan? _lastScan;
+        private long _lastRequestTicks = long.MinValue;
+
+        private bool IsWatched => Environment.TickCount64 - Interlocked.Read(ref _lastRequestTicks) < IdleAfter.TotalMilliseconds;
+
+        public ThroughputSnapshot Snapshot()
+        {
+            Interlocked.Exchange(ref _lastRequestTicks, Environment.TickCount64);
+
+            lock (_gate)
+            {
+                List<ThroughputSeries> devices = _tracks.Values
+                    .OrderBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(t => t.Label, StringComparer.OrdinalIgnoreCase)
+                    .Select(t => t.ToSeries())
+                    .ToList();
+
+                return new ThroughputSnapshot(
+                    _error,
+                    (int)Interval.TotalMilliseconds,
+                    _startedAt,
+                    [.. _times],
+                    devices,
+                    BuildGroups(),
+                    [.. _unmeasured]);
+            }
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            using PeriodicTimer timer = new(Interval);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                if (!IsWatched)
+                {
+                    Reset();
+                    continue;
+                }
+
+                try
+                {
+                    if (_lastScan is not { } scanned || _clock.Elapsed - scanned >= RescanEvery)
+                    {
+                        Rescan();
+                    }
+
+                    Sample();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Throughput sampling failed");
+                }
+            }
+        }
+
+        private void Reset()
+        {
+            lock (_gate)
+            {
+                if (_times.Count == 0 && _tracks.Count == 0)
+                {
+                    return;
+                }
+
+                _times.Clear();
+                _tracks.Clear();
+                _last.Clear();
+                _metered = [];
+                _unmeasured = [];
+                _lastScan = null;
+            }
+        }
+
+        private void Rescan()
+        {
+            // Reading the device tree takes a few tens of ms: do it outside the lock.
+            UsbReport report = collector.Collect();
+            _lastScan = _clock.Elapsed;
+
+            List<(TopologyNode, IReadOnlyList<TopologyNode>)> metered = [];
+            List<UnmeasuredDevice> unmeasured = [];
+            if (report.Error is null)
+            {
+                TopologyNode host = UsbTopology.Build(report, Environment.MachineName);
+                HashSet<string> seenIds = new(StringComparer.OrdinalIgnoreCase);
+                foreach ((TopologyNode node, IReadOnlyList<TopologyNode> path) in UsbTopology.Descendants(host))
+                {
+                    if (node.Meters.Count > 0)
+                    {
+                        // One series per device: a second entry with the same id would add two samples a
+                        // second to one history, the second always 0 (its counters were just read).
+                        if (seenIds.Add(node.Id))
+                        {
+                            metered.Add((node, path));
+                        }
+                    }
+                    else if (!Infrastructure.Contains(node.Category))
+                    {
+                        unmeasured.Add(new UnmeasuredDevice(node.Label, node.Icon));
+                    }
+                }
+            }
+
+            lock (_gate)
+            {
+                _error = report.Error;
+                _metered = metered;
+                _unmeasured = unmeasured;
+            }
+        }
+
+        private void Sample()
+        {
+            // Network statistics come from one call for all adapters; skip it when no adapter is watched.
+            Dictionary<string, NetworkInterface>? adapters = null;
+            if (_metered.Any(m => m.Node.Meters.Any(x => x.Kind == MeterKind.Network)))
+            {
+                adapters = new(StringComparer.OrdinalIgnoreCase);
+                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    adapters.TryAdd(nic.Id, nic);
+                }
+            }
+
+            lock (_gate)
+            {
+                TimeSpan now = _clock.Elapsed;
+                double seconds = (now - _lastSample).TotalSeconds;
+                _lastSample = now;
+
+                if (_times.Count == 0)
+                {
+                    _startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                }
+
+                _times.Add(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                HashSet<Track> sampled = [];
+                HashSet<string> readKeys = new(StringComparer.OrdinalIgnoreCase);
+
+                foreach ((TopologyNode node, IReadOnlyList<TopologyNode> path) in _metered)
+                {
+                    Track track = TrackFor(node, path);
+                    if (sampled.Contains(track))
+                    {
+                        continue; // exactly one value per series per sample, so it stays aligned with _times
+                    }
+
+                    double inRate = 0, outRate = 0, opsRate = 0, link = 0;
+                    bool hasRate = false, readable = false;
+
+                    foreach (MeterSource meter in node.Meters)
+                    {
+                        // A counter is read once per sample: listed twice, it would read 0 the second time.
+                        if (!readKeys.Add(meter.Key))
+                        {
+                            continue;
+                        }
+
+                        if (!ThroughputProbes.TryRead(meter, adapters, out MeterReading reading))
+                        {
+                            continue;
+                        }
+
+                        readable = true;
+                        link += reading.LinkBytesPerSecond;
+
+                        // The first reading only sets the baseline; counters that went backwards were reset.
+                        if (_last.TryGetValue(meter.Key, out MeterReading previous) && seconds > 0)
+                        {
+                            long dIn = Math.Max(0, reading.BytesIn - previous.BytesIn);
+                            long dOut = Math.Max(0, reading.BytesOut - previous.BytesOut);
+                            long dOps = Math.Max(0, reading.Operations - previous.Operations);
+                            inRate += dIn / seconds;
+                            outRate += dOut / seconds;
+                            opsRate += dOps / seconds;
+                            track.TotalIn += dIn;
+                            track.TotalOut += dOut;
+                            hasRate = true;
+                        }
+
+                        _last[meter.Key] = reading;
+                    }
+
+                    if (!readable)
+                    {
+                        continue;
+                    }
+
+                    track.Present = true;
+                    if (link > 0)
+                    {
+                        // A network adapter can't beat its network link, whatever bus it sits on.
+                        track.LinkBytesPerSecond = link;
+                        track.LinkLabel = $"Network link ({FormatBits(link * 8)})";
+                    }
+                    else
+                    {
+                        track.LinkBytesPerSecond = node.Link?.BytesPerSecond;
+                        track.LinkLabel = node.Link?.Label;
+                    }
+                    track.Operations = hasRate ? Math.Round(opsRate, 1) : null;
+                    track.In.Add(hasRate ? Math.Round(inRate) : null);
+                    track.Out.Add(hasRate ? Math.Round(outRate) : null);
+                    sampled.Add(track);
+                }
+
+                // Unplugged devices keep their history (with gaps) until it scrolls out of the window.
+                foreach (Track track in _tracks.Values.Where(t => !sampled.Contains(t)))
+                {
+                    track.Present = false;
+                    track.Operations = null;
+                    track.In.Add(null);
+                    track.Out.Add(null);
+                }
+
+                if (_times.Count > Capacity)
+                {
+                    int excess = _times.Count - Capacity;
+                    _times.RemoveRange(0, excess);
+                    foreach (Track track in _tracks.Values)
+                    {
+                        track.In.RemoveRange(0, excess);
+                        track.Out.RemoveRange(0, excess);
+                    }
+                }
+
+                foreach (string id in _tracks.Values.Where(t => !t.Present && t.In.All(v => v is null)).Select(t => t.Id).ToList())
+                {
+                    _tracks.Remove(id);
+                }
+            }
+        }
+
+        private Track TrackFor(TopologyNode node, IReadOnlyList<TopologyNode> path)
+        {
+            if (!_tracks.TryGetValue(node.Id, out Track? track))
+            {
+                track = new Track { Id = node.Id };
+
+                // Line the new series up with the shared timeline (the current sample is appended by the caller).
+                for (int i = 0; i < _times.Count - 1; i++)
+                {
+                    track.In.Add(null);
+                    track.Out.Add(null);
+                }
+
+                _tracks[node.Id] = track;
+            }
+
+            // Refreshed on every sample: a rescan may have renamed or moved the device.
+            track.Label = node.Label;
+            track.Icon = node.Icon;
+            track.Gen = node.Gen;
+            track.Ancestors = path;
+            track.Kind = node.Meters.Select(m => m.Kind).Distinct().Count() switch
+            {
+                1 => node.Meters[0].Kind == MeterKind.Disk ? "disk" : "network",
+                _ => "mixed",
+            };
+            return track;
+        }
+
+        // Docks, hubs and controllers: the sum of every measured device behind them.
+        private List<ThroughputSeries> BuildGroups()
+        {
+            Dictionary<string, GroupSum> groups = new(StringComparer.OrdinalIgnoreCase);
+            foreach (Track track in _tracks.Values)
+            {
+                for (int depth = 0; depth < track.Ancestors.Count; depth++)
+                {
+                    TopologyNode ancestor = track.Ancestors[depth];
+                    if (!groups.TryGetValue(ancestor.Id, out GroupSum? group))
+                    {
+                        group = new GroupSum(ancestor, track.Ancestors.Take(depth).ToList(), _times.Count);
+                        groups[ancestor.Id] = group;
+                    }
+
+                    group.Add(track);
+                }
+            }
+
+            return groups.Values
+                .OrderBy(g => g.Depth)
+                .ThenBy(g => g.Path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(g => g.Node.Label, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.ToSeries())
+                .ToList();
+        }
+
+        private static string PathText(IEnumerable<TopologyNode> path) => string.Join(" › ", path.Select(p => p.Label));
+
+        private static string FormatBits(double bitsPerSecond) => bitsPerSecond switch
+        {
+            >= 1e9 => $"{bitsPerSecond / 1e9:0.#} Gbit/s",
+            >= 1e6 => $"{bitsPerSecond / 1e6:0} Mbit/s",
+            _ => $"{bitsPerSecond / 1e3:0} kbit/s",
+        };
+
+        private sealed class Track
+        {
+            public required string Id { get; init; }
+            public string Label { get; set; } = string.Empty;
+            public string Icon { get; set; } = string.Empty;
+            public int Gen { get; set; }
+            public string Kind { get; set; } = "disk";
+            public IReadOnlyList<TopologyNode> Ancestors { get; set; } = [];
+            public string Path => PathText(Ancestors);
+            public bool Present { get; set; }
+            public List<double?> In { get; } = [];
+            public List<double?> Out { get; } = [];
+            public long TotalIn { get; set; }
+            public long TotalOut { get; set; }
+            public double? LinkBytesPerSecond { get; set; }
+            public string? LinkLabel { get; set; }
+            public double? Operations { get; set; }
+
+            public ThroughputSeries ToSeries() => new(
+                Id, Label, Icon, Gen, Kind, Path, Present, 1, [.. In], [.. Out], TotalIn, TotalOut,
+                LinkBytesPerSecond, LinkLabel, Operations);
+        }
+
+        private sealed class GroupSum(TopologyNode node, IReadOnlyList<TopologyNode> path, int length)
+        {
+            private readonly double?[] _in = new double?[length];
+            private readonly double?[] _out = new double?[length];
+            private int _devices;
+            private bool _present;
+            private long _totalIn;
+            private long _totalOut;
+
+            public TopologyNode Node => node;
+            public int Depth => path.Count;
+            public string Path => PathText(path);
+
+            public void Add(Track track)
+            {
+                _devices++;
+                _present |= track.Present;
+                _totalIn += track.TotalIn;
+                _totalOut += track.TotalOut;
+                for (int i = 0; i < length && i < track.In.Count; i++)
+                {
+                    if (track.In[i] is { } vIn) { _in[i] = (_in[i] ?? 0) + vIn; }
+                    if (track.Out[i] is { } vOut) { _out[i] = (_out[i] ?? 0) + vOut; }
+                }
+            }
+
+            public ThroughputSeries ToSeries() => new(
+                node.Id, node.Label, node.Icon, node.Gen, "group", Path, _present, _devices,
+                _in, _out, _totalIn, _totalOut, node.Link?.BytesPerSecond, node.Link?.Label, null);
+        }
+    }
+}

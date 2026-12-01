@@ -1,0 +1,48 @@
+@page
+@model TopologyModel
+@{
+    ViewData["Title"] = "USB topology";
+}
+
+<partial name="_DeviceIcons" />
+
+<div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+    <h1 class="h3 mb-0">USB topology</h1>
+    <div class="text-body-secondary small">
+        Snapshot taken @Model.Report.CollectedAt.ToString("HH:mm:ss") ·
+        <a asp-page="/Topology">Refresh</a>
+    </div>
+</div>
+
+@if (Model.Report.Error is not null)
+{
+    <div class="alert alert-danger">@Model.Report.Error</div>
+}
+else
+{
+    <div class="d-flex flex-wrap align-items-center gap-3 mb-2 small">
+        <span class="topo-legend"><i style="background:var(--usb-gen-4)"></i>USB4 / Thunderbolt</span>
+        <span class="topo-legend"><i style="background:var(--usb-gen-3)"></i>USB 3.x</span>
+        <span class="topo-legend"><i style="background:var(--usb-gen-2)"></i>USB 2.0</span>
+        <span class="topo-legend"><i style="background:var(--usb-gen-1)"></i>USB 1.x</span>
+        <span class="topo-legend"><i class="dashed"></i>PCIe tunnel</span>
+
+        <div class="form-check form-switch mb-0 ms-auto">
+            <input class="form-check-input" type="checkbox" id="topo-show-empty">
+            <label class="form-check-label" for="topo-show-empty">Show empty controllers</label>
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
+            <button type="button" class="btn btn-outline-secondary" id="topo-zoom-out" title="Zoom out">−</button>
+            <button type="button" class="btn btn-outline-secondary" id="topo-zoom-fit" title="Fit">Fit</button>
+            <button type="button" class="btn btn-outline-secondary" id="topo-zoom-in" title="Zoom in">+</button>
+        </div>
+    </div>
+
+    <div id="topology" class="topo-canvas border rounded"></div>
+    <p class="text-body-secondary small mt-2">
+        Drag to move, scroll to zoom. Icons are a best guess from the product name and what Windows found inside each device. Hover a device for details.
+    </p>
+
+    <script type="application/json" id="topology-data">@Html.Raw(Model.TopologyJson)</script>
+    <script src="~/js/topology.js" asp-append-version="true"></script>
+}
