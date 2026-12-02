@@ -106,9 +106,31 @@ else
                                     <div class="@(details.NeedsAttention ? "text-warning-emphasis" : "text-body-secondary")">@details.Verdict</div>
                                 </dd>
                                 <dt class="col-sm-3">Cable</dt>
-                                <dd class="col-sm-9">@details.CableSummary</dd>
+                                <dd class="col-sm-9">
+                                    @details.CableSummary
+                                    @if (details.CableStatus is { } cable)
+                                    {
+                                        <div class="cable-status mt-1">
+                                            <div class="text-body-secondary" title="Decoded from the driver's raw CableInfo value (0x@cable.Raw.ToString("X8")). The layout matches the status word a USB-C controller hands to an Intel Thunderbolt chip; Microsoft doesn't document it.">
+                                                As this device's USB-C controller reported it:
+                                            </div>
+                                            <dl class="row mb-0">
+                                                @foreach (var (label, value) in cable.Facts)
+                                                {
+                                                    <dt class="col-5 col-md-4 fw-normal text-body-secondary">@label</dt>
+                                                    <dd class="col-7 col-md-8 mb-0">@value</dd>
+                                                }
+                                            </dl>
+                                        </div>
+                                    }
+                                </dd>
                                 <dt class="col-sm-3">Link errors</dt>
                                 <dd class="col-sm-9 @(details.Errors > 0 ? "text-danger" : "")">@(details.Errors == 0 ? "none" : details.Errors.ToString("N0"))</dd>
+                                @if (details.FirmwareVersion is not null)
+                                {
+                                    <dt class="col-sm-3">Firmware</dt>
+                                    <dd class="col-sm-9 font-monospace">@details.FirmwareVersion</dd>
+                                }
                                 <dt class="col-sm-3">Raw values</dt>
                                 <dd class="col-sm-9 font-monospace text-body-secondary">@details.RawText</dd>
                             </dl>

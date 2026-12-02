@@ -18,8 +18,9 @@ namespace TBT5Star
     /// <param name="Tbt3Mode">The link runs in Thunderbolt 3 compatibility mode.</param>
     /// <param name="CableUsb4Version">The driver's raw "CableUsb4Version" field.</param>
     /// <param name="Errors">Header (HEC), flow-control and lane logical-layer errors counted on both ends.</param>
-    /// <param name="CableInfo">Raw Intel-specific cable register, logged by the driver for Intel dock chips only.</param>
-    /// <param name="FirmwareVersion">The device's firmware version, as the driver reports it.</param>
+    /// <param name="CableInfo">Raw Intel-specific cable register, logged by the driver for Intel dock and device chips only
+    /// (decoded by <see cref="TBT5Star.CableStatus"/>).</param>
+    /// <param name="FirmwareVersion">The dock's or device's own firmware (its Thunderbolt controller's), not the cable's.</param>
     public sealed record Usb4Link(
         string InstanceId,
         string Name,
@@ -39,11 +40,18 @@ namespace TBT5Star
     {
         public int CurrentGbps => CurrentLaneGbps * Lanes;
 
+        /// <summary><see cref="CableInfo"/> decoded; null when the driver didn't log it.</summary>
+        public CableStatus? CableStatus => CableInfo is { } info ? new CableStatus(info) : null;
+
         /// <summary>The fastest per-lane speed both ends support; 0 if either is unknown.</summary>
         public int BestLaneGbps => UpstreamMaxLaneGbps == 0 || DeviceMaxLaneGbps == 0 ? 0 : Math.Min(UpstreamMaxLaneGbps, DeviceMaxLaneGbps);
 
-        /// <summary>The driver reported what the cable is: the link is up and it read the cable's capabilities.</summary>
-        public bool CableIdentified => CurrentLaneGbps > 0 && (CableAsymmetric is not null || CableClx is not null || CableUsb4Version != 0);
+        /// <summary>
+        /// The driver reported what the cable is: the link is up and it read the cable's capabilities.
+        /// Thunderbolt 3 devices log none of the USB4 cable fields, only <see cref="CableInfo"/>.
+        /// </summary>
+        public bool CableIdentified => CurrentLaneGbps > 0
+            && (CableAsymmetric is not null || CableClx is not null || CableUsb4Version != 0 || CableInfo is not null);
 
         /// <summary>"40 Gbit/s (2 × 20)", "asymmetric: 120 / 40 Gbit/s" or "down".</summary>
         public string LinkText =>
@@ -51,11 +59,10 @@ namespace TBT5Star
             : Asymmetric ? $"asymmetric: {3 * CurrentLaneGbps} / {CurrentLaneGbps} Gbit/s"
             : $"{CurrentGbps} Gbit/s ({Lanes} × {CurrentLaneGbps})";
 
-        /// <summary>The driver's raw values, for comparing cables.</summary>
+        /// <summary>The driver's raw cable values, for comparing cables.</summary>
         public string RawText =>
             $"CableUsb4Version 0x{CableUsb4Version:X}"
-            + (CableInfo is { } info ? $" · CableInfo 0x{info:X8}" : string.Empty)
-            + (FirmwareVersion is { } fw ? $" · firmware {fw}" : string.Empty);
+            + (CableInfo is { } info ? $" · CableInfo 0x{info:X8}" : string.Empty);
 
         /// <summary>Everything about the link and its cable, one fact per line, for a tooltip or the console.</summary>
         public string Description =>
@@ -83,7 +90,16 @@ namespace TBT5Star
             get
             {
                 List<string> parts = [];
-                if (CableAsymmetric == true)
+                if (CableStatus?.SpeedText is { } rated)
+                {
+                    // The cable's own e-marker, as the device's USB-C controller read it: the most direct evidence.
+                    parts.Add($"e-marker says {rated}");
+                    if (CableAsymmetric is { } asym)
+                    {
+                        parts.Add(asym ? "supports asymmetric links" : "no asymmetric links");
+                    }
+                }
+                else if (CableAsymmetric == true)
                 {
                     parts.Add("80 Gbit/s-capable (supports asymmetric links)");
                 }
@@ -92,6 +108,10 @@ namespace TBT5Star
                     parts.Add("not 80 Gbit/s-capable (no asymmetric links)");
                 }
                 parts.Add(Retimers == 0 ? "passive (no retimers)" : $"active ({Retimers} retimer{(Retimers == 1 ? "" : "s")})");
+                if (CableStatus?.Optical == true)
+                {
+                    parts.Add("optical");
+                }
                 if (CableClx == true)
                 {
                     parts.Add("supports low-power states");
@@ -101,6 +121,86 @@ namespace TBT5Star
                     parts.Add("Thunderbolt 3 compatibility mode");
                 }
                 return string.Join(", ", parts);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The "CableInfo" dword the USB4 driver logs for Intel dock and device chips (Titan, Goshen and Barlow Ridge): a raw
+    /// register of the dock's or device's Thunderbolt controller, undocumented by Microsoft. Every bit seen fits the "data
+    /// status" word a USB-C (PD) controller hands to an Intel Thunderbolt chip (Linux tps6598x.h, intel_pmc_mux.c)
+    /// and agrees with what the driver reports separately, so it is decoded with that layout: a digest of what
+    /// the dock's PD controller found, including the speed declared in the cable's e-marker.
+    /// </summary>
+    public readonly record struct CableStatus(uint Raw)
+    {
+        private bool Bit(int n) => (Raw & (1u << n)) != 0;
+
+        /// <summary>A plug is present.</summary>
+        public bool Connected => Bit(0);
+
+        /// <summary>The plug sits flipped at this device's end.</summary>
+        public bool Flipped => Bit(1);
+
+        /// <summary>An active cable (bit 2, or bit 22 "retimer/redriver").</summary>
+        public bool Active => Bit(2) || Bit(22);
+
+        /// <summary>A Thunderbolt 3 connection rather than USB4.</summary>
+        public bool Tbt3 => Bit(16);
+
+        /// <summary>An optical cable.</summary>
+        public bool Optical => Bit(18);
+
+        /// <summary>A USB4 connection.</summary>
+        public bool Usb4 => Bit(23);
+
+        /// <summary>Bits 27:25: the USB PD "USB highest speed" code from the cable's e-marker.</summary>
+        public int SpeedCode => (int)((Raw >> 25) & 0x7);
+
+        /// <summary>The cable's rated speed in words; null when the word holds none.</summary>
+        public string? SpeedText => !Connected ? null : Tbt3 && !Usb4 ? SpeedCode switch
+        {
+            // Thunderbolt 3 cable speed codes (its discover-mode VDO): per-lane 10 and 20 Gbit/s, two lanes.
+            1 => "5 Gbit/s (USB 3.2 Gen 1)",
+            2 => "20 Gbit/s (Thunderbolt 3, 10 per lane)",
+            3 => "40 Gbit/s (Thunderbolt 3, 20 per lane)",
+            _ => null,
+        } : SpeedCode switch
+        {
+            1 => "5 Gbit/s (USB 3.2 Gen 1)",
+            2 => "20 Gbit/s (USB4 Gen 2)",
+            3 => "40 Gbit/s (USB4 Gen 3)",
+            4 => "80 Gbit/s (USB4 Gen 4)",
+            _ => null,
+        };
+
+        /// <summary>The USB 2.0 pair is in use alongside the USB4 link.</summary>
+        public bool Usb2 => Bit(4);
+
+        /// <summary>Bits 29:28: the cable generation (Thunderbolt 3 discover-mode field; 1 = rounded data rates).</summary>
+        public int Generation => (int)((Raw >> 28) & 0x3);
+
+        /// <summary>What the device's USB-C controller found, one labelled fact per entry, for display.</summary>
+        public IEnumerable<(string Label, string Value)> Facts
+        {
+            get
+            {
+                if (!Connected)
+                {
+                    yield return ("Plug", "not detected");
+                    yield break;
+                }
+                yield return ("Rated speed", SpeedText ?? $"not declared (code {SpeedCode})");
+                yield return ("Construction", (Active ? "active" : "passive") + (Optical ? ", optical" : ", copper"));
+                yield return ("Connection", Usb4 ? "USB4" : Tbt3 ? "Thunderbolt 3" : "neither USB4 nor Thunderbolt 3");
+                yield return ("USB 2.0 pair", Usb2 ? "in use" : "not in use");
+                yield return ("Plug at this end", Flipped ? "flipped" : "not flipped");
+                yield return ("Cable generation", Generation switch
+                {
+                    0 => "0 (non-rounded data rates)",
+                    1 => "1 (rounded data rates)",
+                    _ => Generation.ToString(),
+                });
             }
         }
     }

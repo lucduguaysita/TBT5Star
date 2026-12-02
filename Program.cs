@@ -183,6 +183,18 @@ namespace TBT5Star
                 {
                     Console.WriteLine($"  {line}");
                 }
+                if (link.CableStatus is { } cable)
+                {
+                    Console.WriteLine("  As this device's USB-C controller reported it:");
+                    foreach (var (label, value) in cable.Facts)
+                    {
+                        Console.WriteLine($"    {label}: {value}");
+                    }
+                }
+                if (link.FirmwareVersion is not null)
+                {
+                    Console.WriteLine($"  Firmware: {link.FirmwareVersion}");
+                }
                 Console.WriteLine($"  {link.InstanceId}");
                 Console.WriteLine();
             }

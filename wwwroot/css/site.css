@@ -360,3 +360,10 @@ body {
 .ev-new { animation: ev-flash 2s ease-out; }
 @keyframes ev-flash { from { background: rgba(255, 200, 0, .35); } }
 @media (prefers-reduced-motion: reduce) { .ev-new { animation: none; } }
+
+/* Decoded cable status under the Cable row on the Devices page. */
+.cable-status {
+    border-left: 2px solid var(--bs-border-color);
+    padding-left: .6rem;
+    max-width: 34rem;
+}
