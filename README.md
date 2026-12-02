@@ -18,14 +18,17 @@ question is usually *"is this running as fast as it should, and if not, why?"*
 - **Topology**: a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
   (USB 1.x, 12 Mbit/s) to blue (above 20 Gbit/s); live read / write rates, drive temperature and throttling
   appear under each device. Cables Windows' USB4 driver identified are highlighted (amber when they hold the
-  link back); hover one for what it is. Drag to pan, scroll to zoom.
+  link back), Thunderbolt 3 devices included; hover one for what it is. Drag to pan, scroll to zoom.
 - **Throughput**: live charts (last minute or last 5 minutes) for every measurable storage device and network
   adapter, and summed per dock / hub / controller, against the link's theoretical maximum, with the drives'
   I/O operations per second (IOPS) on a second scale.
 - **USB4 / Thunderbolt links**: the speed each dock or device actually negotiated (e.g. *40 Gbit/s, 2 × 20*,
   for a Thunderbolt 5 dock on a 40 Gbit/s port). Run as administrator, it also shows what both ends support
   and what is holding the link back, what the cable is (80 Gbit/s-capable or not, passive or with retimers),
-  and the link's error counters.
+  the link's error counters, and the dock's or device's firmware version. For Intel-based docks and devices it
+  adds what their USB-C controller read from the cable: the **rated speed in the cable's e-marker** (e.g. *80
+  Gbit/s, USB4 Gen 4*, or *40 Gbit/s, Thunderbolt 3*), active or passive, optical or copper, USB4 or Thunderbolt 3
+  mode, and which way round the plug is.
 - **Drive temperature**: current temperature, coloured against the drive's own warning and critical limits.
 - **Thermal throttling**: for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures),
   whether the drive is throttling right now, and its lifetime throttle counters.
@@ -42,6 +45,15 @@ question is usually *"is this running as fast as it should, and if not, why?"*
 Everything works **without administrator rights**, except the USB4 cable and link details, which Windows only
 gives an administrator. The shield menu in the menu bar can restart TBT5Star as administrator, or always start
 it that way.
+
+## What's new in 1.2.0
+
+- **The cable's rated speed, from its e-marker**: decoded from the driver's `CableInfo` value for Intel
+  Thunderbolt docks and devices, along with active / passive, optical, USB4 or Thunderbolt 3 mode, plug
+  orientation and cable generation. It replaces the old guess from asymmetric-link support where available.
+- **Cables to Thunderbolt 3 devices** now appear in the topology (they report none of the USB4 cable fields).
+- **Firmware version** of each dock or device, on its own line instead of with the cable's values.
+- **App version** in the page footer, and a new icon: the end of a USB-C plug.
 
 ## Screenshots
 
@@ -117,6 +129,7 @@ random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is r
 | PCIe link speed and width | Device properties `DEVPKEY_PciDevice_CurrentLinkSpeed` / `Width` |
 | USB4 link speed and width | Properties the USB4 driver sets on each router (`{5DF7E321-1C1B-4CE2-B4FA-55F4A5BC2CB6}`, 20 and 21; undocumented) |
 | USB4 cable, supported speeds, link errors (administrator) | The USB4 driver's trace events (`Microsoft.Windows.USB.USB4.DeviceRouter` / `.HostRouter`), read for under a second with [TraceEvent](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent) |
+| Cable e-marker speed, plug orientation (administrator, Intel chips) | The same events' `CableInfo` value: a raw register of the dock's or device's Thunderbolt chip, decoded as the status word its USB-C (PD) controller hands it (layout as in Linux `tps6598x.h`; undocumented by Microsoft) |
 | Disk throughput | Disk performance counters (`IOCTL_DISK_PERFORMANCE`) |
 | Network throughput | The adapter's statistics |
 | Drive temperature | `IOCTL_STORAGE_QUERY_PROPERTY`, `StorageDeviceTemperatureProperty` |
@@ -137,6 +150,10 @@ being safely removed.
 - Some System log events name neither a disk nor an adapter, or a disk that has since been unplugged, and are
   listed as *not matched*.
 - "USB device not recognized" is not written to the System log; it is caught only while TBT5Star is running.
+- The cable's e-marker speed is shown only for docks and devices with Intel Thunderbolt chips (Titan, Goshen and
+  Barlow Ridge), the only ones the USB4 driver logs it for. Its decoding is inferred from a matching layout, not
+  documented. The e-marker's own identity (vendor, product, 3 A / 5 A rating) isn't available at all: Windows
+  never passes it to the USB4 driver.
 
 ## Project layout
 
