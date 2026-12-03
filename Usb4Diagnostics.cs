@@ -21,6 +21,10 @@ namespace TBT5Star
     /// <param name="CableInfo">Raw Intel-specific cable register, logged by the driver for Intel dock and device chips only
     /// (decoded by <see cref="TBT5Star.CableStatus"/>).</param>
     /// <param name="FirmwareVersion">The dock's or device's own firmware (its Thunderbolt controller's), not the cable's.</param>
+    /// <param name="DisplayTunnels">DisplayPort tunnels ending at this dock or device: monitors plugged into it.</param>
+    /// <param name="DisplayReservedGbps">Bandwidth the connection manager reserved on the USB4 link for those
+    /// displays; null when not reported or when it can't be told apart from another dock's.</param>
+    /// <param name="DisplayAvailableGbps">The connection manager's estimate of what the displays could get.</param>
     public sealed record Usb4Link(
         string InstanceId,
         string Name,
@@ -36,9 +40,18 @@ namespace TBT5Star
         uint CableUsb4Version,
         ulong Errors,
         uint? CableInfo,
-        string? FirmwareVersion)
+        string? FirmwareVersion,
+        int DisplayTunnels = 0,
+        double? DisplayReservedGbps = null,
+        double? DisplayAvailableGbps = null)
     {
         public int CurrentGbps => CurrentLaneGbps * Lanes;
+
+        /// <summary>"1 display · 13 Gbit/s reserved (up to 35.5)", or null when no display is tunneled here.</summary>
+        public string? DisplayText => DisplayTunnels == 0 ? null
+            : $"{DisplayTunnels} display{(DisplayTunnels == 1 ? "" : "s")} (DisplayPort tunnel{(DisplayTunnels == 1 ? "" : "s")})"
+              + (DisplayReservedGbps is { } r ? $" · {r:0.##} Gbit/s reserved" : string.Empty)
+              + (DisplayAvailableGbps is { } a ? $" (up to {a:0.##})" : string.Empty);
 
         /// <summary><see cref="CableInfo"/> decoded; null when the driver didn't log it.</summary>
         public CableStatus? CableStatus => CableInfo is { } info ? new CableStatus(info) : null;
@@ -66,7 +79,9 @@ namespace TBT5Star
 
         /// <summary>Everything about the link and its cable, one fact per line, for a tooltip or the console.</summary>
         public string Description =>
-            $"Link: {LinkText}\n{Verdict}\nCable: {CableSummary}\nLink errors: {(Errors == 0 ? "none" : Errors.ToString("N0"))}\n{RawText}";
+            $"Link: {LinkText}\n{Verdict}\nCable: {CableSummary}\nLink errors: {(Errors == 0 ? "none" : Errors.ToString("N0"))}"
+            + (DisplayText is { } displays ? $"\nDisplays: {displays}" : string.Empty)
+            + $"\n{RawText}";
 
         /// <summary>The link runs slower, or on fewer lanes, than both ends support: usually the cable.</summary>
         public bool NeedsAttention => CurrentLaneGbps > 0 && ((BestLaneGbps > 0 && CurrentLaneGbps < BestLaneGbps) || Lanes == 1);
@@ -319,6 +334,8 @@ namespace TBT5Star
             // Routers and ports are re-sent once per enabled provider: keep the last copy of each.
             Dictionary<string, TraceRecord> routers = [];
             Dictionary<string, TraceRecord> ports = [];
+            Dictionary<string, TraceRecord> dpAdapters = [];
+            Dictionary<string, TraceRecord> dpAllocations = [];
             foreach (TraceRecord e in events)
             {
                 string router = $"{Number(e, "DomainID")}/{Route(e, "TopologyID")}";
@@ -330,7 +347,23 @@ namespace TBT5Star
                 {
                     ports[$"{router}/{Number(e, "Lane0AdapterNumber")}"] = e;
                 }
+                else if (e.Name.EndsWith("DPAdapterInformation", StringComparison.Ordinal))
+                {
+                    dpAdapters[$"{router}/{Number(e, "AdapterNumber")}"] = e;
+                }
+                else if (e.Name.EndsWith("DPBandwidthAllocation", StringComparison.Ordinal))
+                {
+                    dpAllocations[$"{Number(e, "DomainID")}/{Number(e, "AdapterNumber")}"] = e;
+                }
             }
+
+            // A DisplayPort OUT adapter in a tunnel is a monitor plugged into that dock or device. The bandwidth is
+            // logged per DisplayPort IN adapter of the computer, so it can be credited to a dock only when every
+            // display tunnel in that domain ends at that one dock.
+            Dictionary<string, int> displayTunnels = dpAdapters.Values
+                .Where(a => Number(a, "IsDPOut") != 0 && Number(a, "IsTunneled") != 0)
+                .GroupBy(a => $"{Number(a, "DomainID")}/{Route(a, "TopologyID")}")
+                .ToDictionary(g => g.Key, g => g.Count());
 
             List<Usb4Link> links = [];
             foreach ((string key, TraceRecord router) in routers)
@@ -356,6 +389,10 @@ namespace TBT5Star
                 string model = Text(router, "AsciiModelName");
                 ulong errors = ErrorCount(up) + (parentPort is null ? 0 : ErrorCount(parentPort));
 
+                int displays = displayTunnels.GetValueOrDefault($"{domain}/{route}");
+                bool sole = displayTunnels.Count(t => t.Key.StartsWith($"{domain}/", StringComparison.Ordinal)) == 1;
+                List<TraceRecord> allocations = dpAllocations.Values.Where(a => Number(a, "DomainID") == domain).ToList();
+
                 links.Add(new Usb4Link(
                     InstanceId: Text(router, "DeviceInstancePath"),
                     Name: $"{vendor} {model}".Trim(),
@@ -371,7 +408,10 @@ namespace TBT5Star
                     CableUsb4Version: (uint)Number(up, "CableUsb4Version"),
                     Errors: errors,
                     CableInfo: Has(router, "CableInfo") && Number(router, "CableInfo") != 0 ? (uint)Number(router, "CableInfo") : null,
-                    FirmwareVersion: Has(router, "DeviceFirmwareVersion") ? $"0x{Number(router, "DeviceFirmwareVersion"):X}" : null));
+                    FirmwareVersion: Has(router, "DeviceFirmwareVersion") ? $"0x{Number(router, "DeviceFirmwareVersion"):X}" : null,
+                    DisplayTunnels: displays,
+                    DisplayReservedGbps: displays > 0 && sole ? DpGbps(allocations, "AllocatedBandwidthInDpUnits") : null,
+                    DisplayAvailableGbps: displays > 0 && sole ? DpGbps(allocations, "EstimatedBandwidthInDpUnits") : null));
             }
 
             return links;
@@ -414,6 +454,22 @@ namespace TBT5Star
             e.Fields.TryGetValue(field, out object? value) && value is System.Collections.IEnumerable items and not string
                 ? string.Join(".", items.Cast<object>())
                 : Number(e, field).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The sum of a DisplayPort bandwidth field over the computer's DisplayPort IN adapters, in Gbit/s; null if
+        /// none reported it. The unit is set by each adapter's granularity: 0 = 0.25, 1 = 0.5, 2 = 1 Gbit/s (USB4 spec).
+        /// </summary>
+        private static double? DpGbps(List<TraceRecord> allocations, string field)
+        {
+            double total = 0;
+            bool any = false;
+            foreach (TraceRecord a in allocations.Where(a => Has(a, field)))
+            {
+                total += Number(a, field) * (Number(a, "Granularity") switch { 0 => 0.25, 1 => 0.5, _ => 1.0 });
+                any = true;
+            }
+            return any ? total : null;
+        }
 
         private static bool IsHost(string route) => route.Split('.').All(part => part == "0");
     }

@@ -198,6 +198,22 @@ namespace TBT5Star
                 Console.WriteLine($"  {link.InstanceId}");
                 Console.WriteLine();
             }
+
+            // The monitors, and which dock each was matched to. With a saved trace, the monitors are this PC's
+            // current ones, which may not be those of the PC the trace came from.
+            IReadOnlyList<DisplayMonitor> monitors = Displays.Read();
+            UsbReport report = new TBT5StarCollector().Collect();
+            Dictionary<string, List<DisplayMonitor>> byDock = Displays.MatchToDocks(monitors, links, Pages.TopologyModel.Usb4HostIds(report));
+            Console.WriteLine("Monitors");
+            foreach (DisplayMonitor m in monitors)
+            {
+                string? dock = byDock.FirstOrDefault(d => d.Value.Contains(m)).Key;
+                string where = dock is null ? "not on a USB4 / Thunderbolt tunnel"
+                    : dock == Displays.UnknownDock ? "on a DisplayPort tunnel, dock not known"
+                    : $"plugged into {links.FirstOrDefault(l => l.InstanceId == dock)?.Name ?? dock}";
+                Console.WriteLine($"  {m.Name}: {m.ModeText}; Windows reports {m.ConnectionText}; graphics vendor 0x{m.AdapterVendorId:X4}; {where}");
+                Console.WriteLine($"    {m.InstanceId}");
+            }
             return 0;
         }
 

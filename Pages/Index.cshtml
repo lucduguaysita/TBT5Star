@@ -86,6 +86,13 @@ else
             {
                 <div class="alert alert-warning py-2 small">Could not read the USB4 driver's details: @Model.Usb4DetailsError</div>
             }
+            @if (Model.DisplaysByDock.TryGetValue(TBT5Star.Displays.UnknownDock, out var unplaced))
+            {
+                <p class="small mb-2">
+                    On a DisplayPort tunnel, dock not known@(Model.Usb4DetailsAvailable ? "" : " (run as administrator to find it)"):
+                    @string.Join(", ", unplaced.Select(m => m.Name + (m.ModeText.Length > 0 ? $" ({m.ModeText})" : "")))
+                </p>
+            }
             @foreach (var (router, details) in Model.Usb4Links)
             {
                 <div class="card mb-2 usb4-link" title="@router.InstanceId">
@@ -126,6 +133,20 @@ else
                                 </dd>
                                 <dt class="col-sm-3">Link errors</dt>
                                 <dd class="col-sm-9 @(details.Errors > 0 ? "text-danger" : "")">@(details.Errors == 0 ? "none" : details.Errors.ToString("N0"))</dd>
+                                @if (details.DisplayText is not null)
+                                {
+                                    <dt class="col-sm-3">Displays</dt>
+                                    <dd class="col-sm-9">
+                                        @details.DisplayText
+                                        @if (Model.DisplaysByDock.TryGetValue(details.InstanceId, out var monitors))
+                                        {
+                                            @foreach (var m in monitors)
+                                            {
+                                                <div class="text-body-secondary" title="@m.InstanceId&#10;Windows reports: @m.ConnectionText">@m.Name@(m.ModeText.Length > 0 ? " · " + m.ModeText : "")</div>
+                                            }
+                                        }
+                                    </dd>
+                                }
                                 @if (details.FirmwareVersion is not null)
                                 {
                                     <dt class="col-sm-3">Firmware</dt>

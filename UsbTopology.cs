@@ -126,6 +126,62 @@ namespace TBT5Star
             }
         }
 
+        /// <summary>
+        /// Draws the monitors carried by DisplayPort tunnels behind the dock they are plugged into (see
+        /// <see cref="Displays.MatchToDocks"/>), or behind the USB4 controller when the dock isn't known.
+        /// </summary>
+        public static void AttachDisplays(TopologyNode root, Dictionary<string, List<DisplayMonitor>> byDock, IReadOnlyList<Usb4Link>? links)
+        {
+            if (byDock.Count == 0)
+            {
+                return;
+            }
+
+            Dictionary<string, TopologyNode> nodes = Descendants(root)
+                .GroupBy(d => d.Node.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Node, StringComparer.OrdinalIgnoreCase);
+            List<TopologyNode> hosts = root.Children.Where(c => c.Gen == (int)UsbGeneration.Usb4).ToList();
+
+            foreach ((string dock, List<DisplayMonitor> monitors) in byDock)
+            {
+                TopologyNode? owner = dock != Displays.UnknownDock && nodes.TryGetValue(dock, out TopologyNode? d) ? d
+                    : hosts.Count == 1 ? hosts[0]
+                    : null;
+                if (owner is null)
+                {
+                    continue;
+                }
+
+                // The reserved bandwidth is the dock's total; split evenly when it carries several monitors.
+                Usb4Link? link = links?.FirstOrDefault(l => string.Equals(l.InstanceId, dock, StringComparison.OrdinalIgnoreCase));
+                double? reserved = link?.DisplayReservedGbps / monitors.Count;
+                foreach (DisplayMonitor m in monitors.Where(m => !nodes.ContainsKey(m.InstanceId)))
+                {
+                    string where = owner == hosts.FirstOrDefault() && dock == Displays.UnknownDock
+                        ? "\nThe dock it is plugged into isn't known" + (links is null ? " (run as administrator)." : ".")
+                        : string.Empty;
+                    TopologyNode node = new()
+                    {
+                        Id = m.InstanceId,
+                        Label = m.Name,
+                        Detail = $"Monitor{(m.ModeText.Length > 0 ? " · " + m.ModeText : string.Empty)}"
+                            + "\nVia a DisplayPort tunnel over USB4 / Thunderbolt"
+                            + (link?.DisplayText is { } text ? $"\n{text}" : string.Empty)
+                            + $"\nWindows reports: {m.ConnectionText}"
+                            + where
+                            + $"\n{m.InstanceId}",
+                        Icon = DeviceCategory.Display.IconId(),
+                        Category = DeviceCategory.Display,
+                        Gen = (int)UsbGeneration.Usb4,
+                        Tunneled = true,
+                        Link = reserved is { } gbps ? new LinkSpeed(gbps * 1e9 / 8, "DisplayPort tunnel") : null,
+                    };
+                    owner.Children.Add(node);
+                    nodes[m.InstanceId] = node;
+                }
+            }
+        }
+
         /// <summary>Every node below the host, with the chain of nodes between the host and it.</summary>
         public static IEnumerable<(TopologyNode Node, IReadOnlyList<TopologyNode> Path)> Descendants(TopologyNode root)
         {

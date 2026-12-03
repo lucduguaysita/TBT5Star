@@ -14,6 +14,9 @@ namespace TBT5Star.Pages
 
         public string? Usb4DetailsError => usb4.Error;
 
+        /// <summary>Monitors plugged into each dock, by its instance id (see <see cref="Displays.MatchToDocks"/>).</summary>
+        public Dictionary<string, List<DisplayMonitor>> DisplaysByDock { get; private set; } = [];
+
         public async Task OnGetAsync(CancellationToken cancel)
         {
             // The device tree is cheap to walk, so take a fresh snapshot on every visit.
@@ -28,6 +31,7 @@ namespace TBT5Star.Pages
             }
 
             IReadOnlyList<Usb4Link>? details = await usb4.GetLinksAsync(cancel);
+            DisplaysByDock = Displays.MatchToDocks(Displays.Read(), details, TopologyModel.Usb4HostIds(Report));
             Usb4Links = routers
                 .Select(r => (r, details?.FirstOrDefault(l => string.Equals(l.InstanceId, r.InstanceId, StringComparison.OrdinalIgnoreCase))))
                 .ToList();

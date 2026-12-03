@@ -45,12 +45,22 @@ namespace TBT5Star.Pages
             TopologyNode topology = UsbTopology.Build(report, Environment.MachineName);
             // Identified cables come from the USB4 driver, readable only as administrator; only worth the trace
             // (under a second) when there is a USB4 dock or device to ask about.
-            if (usb4.Available && HasUsb4Devices(topology) && await usb4.GetLinksAsync(cancel) is { } links)
+            IReadOnlyList<Usb4Link>? links = usb4.Available && HasUsb4Devices(topology) ? await usb4.GetLinksAsync(cancel) : null;
+            if (links is not null)
             {
                 UsbTopology.AttachCables(topology, links);
             }
+
+            // Monitors plugged into a dock: Windows lists them under the graphics, so they are placed from the tunnels.
+            if (report.Controllers.Any(c => c.Generation == UsbGeneration.Usb4))
+            {
+                UsbTopology.AttachDisplays(topology, Displays.MatchToDocks(Displays.Read(), links, Usb4HostIds(report)), links);
+            }
             return topology;
         }
+
+        internal static IEnumerable<string> Usb4HostIds(UsbReport report) =>
+            report.Controllers.Where(c => c.Generation == UsbGeneration.Usb4 && !c.IsTunneled).Select(c => c.InstanceId);
 
         private static bool HasUsb4Devices(TopologyNode topology) =>
             UsbTopology.Descendants(topology).Any(d => d.Node.Id.StartsWith(@"USB4\", StringComparison.OrdinalIgnoreCase));
