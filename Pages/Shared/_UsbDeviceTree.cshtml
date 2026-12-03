@@ -1,12 +1,18 @@
-@model IReadOnlyList<TBT5Star.UsbDevice>
-@* Renders a device list and, recursively, everything connected below it. *@
-@if (Model.Count > 0)
+﻿@model TBT5Star.Pages.DeviceTree
+@* Renders a device list and, recursively, everything connected below it. A rounded arrow runs from the parent
+   into each device, coloured by the speed of its link as the lines on the Topology page are (dashed through a
+   PCIe tunnel). The stretch of the trunk past a device leads on to its next sibling, so it takes that one's colour. *@
+@if (Model.Devices.Count > 0)
 {
-    <ul class="usb-tree">
-        @foreach (var device in Model)
+    <ul class="usb-tree@(Model.Tunneled ? " tunneled" : "")">
+        @for (int i = 0; i < Model.Devices.Count; i++)
         {
-            <li>
-                <span class="usb-node" title="@(device.WindowsName is null ? "" : $"Windows: {device.WindowsName}\n")@device.InstanceId">
+            var device = Model.Devices[i];
+            var link = Model.LinkOf(device);
+            string? next = i + 1 < Model.Devices.Count ? Model.TierOf(Model.Devices[i + 1]) : null;
+            <li class="topo-speed-@Model.TierOf(device)@(next is null ? "" : $" has-next next-speed-{next}")">
+                <span class="usb-node" title="@(link is null ? "" : $"Link: {link.Label}, up to {TBT5Star.LinkSpeeds.Format(link)}\n")@(device.WindowsName is null ? "" : $"Windows: {device.WindowsName}\n")@device.InstanceId">
+                    <svg class="usb-arrowhead" viewBox="0 0 8 10" aria-hidden="true"><path d="M0 1L8 5L0 9Z" /></svg>
                     <svg class="usb-icon" aria-hidden="true"><use href="#@device.Category.IconId()"></use></svg>
                     <span class="usb-kind">@device.Kind</span>
                     <span class="usb-name">@device.Name</span>
@@ -19,7 +25,7 @@
                         <span class="badge rounded-pill bg-body-tertiary text-body border usb-role">@role</span>
                     }
                 </span>
-                <partial name="_UsbDeviceTree" model="device.Children" />
+                <partial name="_UsbDeviceTree" model="Model.Below(device)" />
             </li>
         }
     </ul>

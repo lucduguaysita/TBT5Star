@@ -54,7 +54,8 @@
     }
 
     // Line colour: the speed of the link into the child, red (slowest) to blue (fastest).
-    // Tier upper bounds in bit/s; must match the topo-speed-N colours and the legend on the page.
+    // Tier upper bounds in bit/s; must match the topo-speed-N colours, the legend on the page
+    // and LinkSpeeds.SpeedTier / GenerationBits (the arrows on the Devices page).
     const SPEED_TIERS = [12e6, 480e6, 5e9, 10e9, 20e9, Infinity];
     // A controller's own link isn't measured: use what its generation can do.
     const GEN_SPEED = { 1: 12e6, 2: 480e6, 3: 5e9, 4: 40e9 };
@@ -123,8 +124,14 @@
             'aria-label': 'USB topology centred on this computer',
         });
 
-        // Faint guide rings.
+        // Guide rings, one per level, each in a lightly shaded band (alternating) so a level reads as one
+        // circle even where the line is hidden behind nodes. Bands go outermost first; each smaller disc
+        // covers the middle of the one before, leaving a ring of it.
         const maxDepth = Math.max(...nodes.map(n => n.depth));
+        for (let d = maxDepth; d >= 1; d--) {
+            el('circle', { r: (d + 0.5) * step, class: `topo-band ${d % 2 ? 'odd' : 'even'}` }, svg);
+        }
+        if (maxDepth >= 1) { el('circle', { r: 0.5 * step, class: 'topo-band centre' }, svg); }
         for (let d = 1; d <= maxDepth; d++) {
             el('circle', { r: d * step, class: 'topo-ring' }, svg);
         }

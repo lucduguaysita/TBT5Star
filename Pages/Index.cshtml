@@ -63,7 +63,7 @@ else
                         {
                             <span class="text-body-secondary fst-italic small">Nothing connected.</span>
                         }
-                        <partial name="_UsbDeviceTree" model="controller.Devices" />
+                        <partial name="_UsbDeviceTree" model="new TBT5Star.Pages.DeviceTree(controller.Devices, LinkSpeeds.GenerationBits(gen), controller.IsTunneled, Model.TunnelCap)" />
                     </div>
                 </div>
             }
@@ -171,7 +171,7 @@ else
         else
         {
             <div class="card"><div class="card-body py-2">
-                <partial name="_UsbDeviceTree" model="Model.Report.TunneledPcieDevices" />
+                <partial name="_UsbDeviceTree" model="new TBT5Star.Pages.DeviceTree(Model.Report.TunneledPcieDevices, Model.TunnelCap?.BytesPerSecond * 8, Tunneled: true, Model.TunnelCap)" />
             </div></div>
         }
     </section>

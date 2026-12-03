@@ -85,7 +85,7 @@ namespace TBT5Star
         private TimeSpan _lastSample;
         private TimeSpan? _lastScan;
         private volatile bool _rescanRequested;
-        private long _lastRequestTicks = long.MinValue;
+        private long _lastRequestTicks = -(long)IdleAfter.TotalMilliseconds; // nobody has asked yet: idle from the start
 
         private bool IsWatched => Environment.TickCount64 - Interlocked.Read(ref _lastRequestTicks) < IdleAfter.TotalMilliseconds;
 
@@ -216,9 +216,29 @@ namespace TBT5Star
                 }
             }
 
+            // Read every counter before taking the lock: a drive that stalls must not block Snapshot().
+            TimeSpan now = _clock.Elapsed;
+            Dictionary<string, Probe> probes = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> attempted = new(StringComparer.OrdinalIgnoreCase);
+            foreach ((TopologyNode node, _) in _metered)
+            {
+                foreach (MeterSource meter in node.Meters)
+                {
+                    if (!attempted.Add(meter.Key) || !ThroughputProbes.TryRead(meter, adapters, out MeterReading reading))
+                    {
+                        continue;
+                    }
+
+                    bool disk = meter.Kind == MeterKind.Disk;
+                    probes[meter.Key] = new Probe(
+                        reading,
+                        disk ? TemperatureOf(meter.Key, now) : null,
+                        disk ? ThrottleOf(meter.Key, now) : null);
+                }
+            }
+
             lock (_gate)
             {
-                TimeSpan now = _clock.Elapsed;
                 double seconds = (now - _lastSample).TotalSeconds;
                 _lastSample = now;
 
@@ -252,11 +272,12 @@ namespace TBT5Star
                             continue;
                         }
 
-                        if (!ThroughputProbes.TryRead(meter, adapters, out MeterReading reading))
+                        if (!probes.TryGetValue(meter.Key, out Probe probe))
                         {
                             continue;
                         }
 
+                        MeterReading reading = probe.Reading;
                         readable = true;
                         link += reading.LinkBytesPerSecond;
 
@@ -281,13 +302,12 @@ namespace TBT5Star
 
                         _last[meter.Key] = reading;
 
-                        if (meter.Kind == MeterKind.Disk && TemperatureOf(meter.Key, now) is { } t
-                            && (hottest is null || t.Celsius > hottest.Value.Celsius))
+                        if (probe.Temperature is { } t && (hottest is null || t.Celsius > hottest.Value.Celsius))
                         {
                             hottest = t;
                         }
 
-                        if (meter.Kind == MeterKind.Disk && ThrottleOf(meter.Key, now) is { } th)
+                        if (probe.Throttle is { } th)
                         {
                             throttle = throttle is null ? th : new DriveThrottle(
                                 throttle.Now || th.Now,
@@ -354,6 +374,8 @@ namespace TBT5Star
                 }
             }
         }
+
+        private readonly record struct Probe(MeterReading Reading, DriveTemperature? Temperature, DriveThrottle? Throttle);
 
         private DriveTemperature? TemperatureOf(string diskInterface, TimeSpan now)
         {

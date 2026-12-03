@@ -12,6 +12,9 @@ html {
   box-shadow: 0 0 0 0.1rem var(--bs-body-bg), 0 0 0 0.25rem #258cfb;
 }
 
+/* App icon beside the name in the menu bar */
+.brand-icon { width: 40px; height: 40px; flex: none; }
+
 /* Theme menu */
 .theme-icon { width: 1.05em; height: 1.05em; flex: none; }
 .theme-check { width: 1em; height: 1em; flex: none; visibility: hidden; }
@@ -101,19 +104,70 @@ body {
 
 .usb-summary:hover { background-color: var(--bs-tertiary-bg); }
 
+/* Device tree: a rounded arrow from each parent into each device, coloured by the speed of the link into it like
+   the Topology lines (topo-speed-N on the li sets --speed), dashed through a PCIe tunnel. The trunk past a device
+   leads on to its next sibling, so it takes that one's colour (next-speed-N sets --next-speed). */
 .usb-tree {
+  --tree-line: 2px;
+  --tree-reach: 1.1em;                     /* the arrow's run from the trunk to the device */
+  --tree-mid: calc(0.15rem + 0.75em);      /* middle of a device's row, from the top of its li */
+  --tree-rise: 0.3em;                      /* how far an arrow reaches up towards its parent */
   list-style: none;
   margin: 0;
-  padding-left: 1.1rem;
-  border-left: 1px dashed var(--bs-border-color);
+  /* puts the trunk under the middle of the parent's icon: arrowhead + its gap + half the icon */
+  padding-left: calc(0.45em + 0.1em + 0.575em - var(--tree-line) / 2);
 }
 
-.card-body > .usb-tree {
-  padding-left: 0;
-  border-left: 0;
+.card-body > .usb-tree { padding-left: 0; --tree-rise: 0px; }  /* the first arrows start at the top of the card */
+
+.usb-tree > li {
+  position: relative;
+  padding: 0.15rem 0 0.15rem var(--tree-reach);
 }
 
-.usb-tree li { padding: 0.15rem 0; }
+.usb-tree > li::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: calc(-1 * var(--tree-rise));
+  width: var(--tree-reach);
+  height: calc(var(--tree-mid) + var(--tree-rise) + var(--tree-line) / 2);
+  border: 0 solid var(--speed);
+  border-left-width: var(--tree-line);
+  border-bottom-width: var(--tree-line);
+  border-bottom-left-radius: 0.55em;
+}
+
+.usb-tree > li.has-next::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(var(--tree-mid) - 0.55em);
+  bottom: var(--tree-rise);               /* ends where the next arrow starts: dashes never overlap */
+  border-left: var(--tree-line) solid var(--next-speed);
+}
+
+.usb-tree.tunneled > li::before, .usb-tree.tunneled > li::after { border-left-style: dashed; }
+.usb-tree.tunneled > li::before { border-bottom-style: dashed; }
+
+.usb-arrowhead {
+  width: 0.45em;
+  height: 0.6em;
+  align-self: center;
+  flex: none;
+  fill: var(--speed);
+  margin-left: -1px;
+  margin-right: calc(0.1em - 0.35rem);     /* close up the row's gap: the head sits against the icon */
+}
+
+.next-speed-0 { --next-speed: var(--link-speed-0); }
+.next-speed-1 { --next-speed: var(--link-speed-1); }
+.next-speed-2 { --next-speed: var(--link-speed-2); }
+.next-speed-3 { --next-speed: var(--link-speed-3); }
+.next-speed-4 { --next-speed: var(--link-speed-4); }
+.next-speed-5 { --next-speed: var(--link-speed-5); }
+.next-speed-unknown { --next-speed: var(--link-speed-unknown); }
 
 .usb-node {
   display: inline-flex;
@@ -158,7 +212,12 @@ body {
 .topo-legend i.dashed { background: repeating-linear-gradient(90deg, var(--bs-secondary-color) 0 5px, transparent 5px 9px); }
 .topo-legend i.dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; }
 
-.topo-ring { fill: none; stroke: var(--bs-border-color); stroke-dasharray: 2 6; }
+/* One band and one ring per level of the star: tints of the text colour, so they read in light and dark. */
+/* Opaque, since each band's disc is drawn over the next one out. */
+.topo-band { stroke: none; fill: var(--bs-body-bg); }
+.topo-band.odd { fill: color-mix(in srgb, var(--bs-body-color) 6%, var(--bs-body-bg)); }
+.topo-band.even { fill: color-mix(in srgb, var(--bs-body-color) 2.5%, var(--bs-body-bg)); }
+.topo-ring { fill: none; stroke: var(--bs-body-color); stroke-opacity: 0.3; stroke-width: 1.25; stroke-dasharray: 10 6; }
 
 .topo-edge { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .topo-edge.trunk { stroke-width: 3.5; }

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc.RazorPages;
+﻿using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace TBT5Star.Pages
 {
@@ -17,6 +17,9 @@ namespace TBT5Star.Pages
         /// <summary>Monitors plugged into each dock, by its instance id (see <see cref="Displays.MatchToDocks"/>).</summary>
         public Dictionary<string, List<DisplayMonitor>> DisplaysByDock { get; private set; } = [];
 
+        /// <summary>What a PCIe tunnel through the first USB4 dock can carry (as the Topology page caps tunneled devices).</summary>
+        public LinkSpeed? TunnelCap { get; private set; }
+
         public async Task OnGetAsync(CancellationToken cancel)
         {
             // The device tree is cheap to walk, so take a fresh snapshot on every visit.
@@ -29,6 +32,8 @@ namespace TBT5Star.Pages
             {
                 return;
             }
+
+            TunnelCap = routers.Select(r => r.Link).FirstOrDefault(l => l is not null) is { } dockLink ? LinkSpeeds.TunnelOver(dockLink) : null;
 
             IReadOnlyList<Usb4Link>? details = await usb4.GetLinksAsync(cancel);
             DisplaysByDock = Displays.MatchToDocks(Displays.Read(), details, TopologyModel.Usb4HostIds(Report));
@@ -45,5 +50,28 @@ namespace TBT5Star.Pages
 
         private static IEnumerable<UsbDevice> Walk(IEnumerable<UsbDevice> devices) =>
             devices.SelectMany(d => Walk(d.Children).Prepend(d));
+    }
+
+    /// <summary>
+    /// What <c>_UsbDeviceTree</c> draws: <paramref name="Devices"/>, hanging off a link of <paramref name="ParentBits"/>
+    /// (passed down to plumbing with no link of its own, such as a root hub or one function of a device).
+    /// </summary>
+    /// <param name="Tunneled">Reached through a PCIe tunnel over USB4: the arrows are dashed.</param>
+    /// <param name="TunnelCap">What that tunnel can carry: a PCIe link behind it is no faster.</param>
+    public sealed record DeviceTree(IReadOnlyList<UsbDevice> Devices, double? ParentBits, bool Tunneled = false, LinkSpeed? TunnelCap = null)
+    {
+        /// <summary>The link into <paramref name="device"/>, capped by the tunnel, as the Topology page works it out.</summary>
+        public LinkSpeed? LinkOf(UsbDevice device) =>
+            Tunneled && device.Link is { } own && own.Label.StartsWith("PCIe", StringComparison.Ordinal)
+                ? LinkSpeed.Min(own, TunnelCap)
+                : device.Link;
+
+        public double? BitsOf(UsbDevice device) =>
+            LinkOf(device)?.BytesPerSecond * 8 ?? (device.IsPassThrough ? ParentBits : null);
+
+        /// <summary>The colour of the arrow into <paramref name="device"/>: a topo-speed-N class suffix.</summary>
+        public string TierOf(UsbDevice device) => LinkSpeeds.SpeedTier(BitsOf(device));
+
+        public DeviceTree Below(UsbDevice device) => this with { Devices = device.Children, ParentBits = BitsOf(device) };
     }
 }

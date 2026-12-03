@@ -7,6 +7,22 @@ namespace TBT5Star
         [STAThread]
         private static int Main(string[] args)
         {
+            try
+            {
+                return Run(args);
+            }
+            catch (Exception ex)
+            {
+                // A WinExe has no console to print to: say what went wrong in a dialog.
+                System.Windows.Forms.MessageBox.Show(
+                    $"TBT5Star could not start or stopped unexpectedly.\n\n{ex.Message}", "TBT5Star",
+                    System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
+                return 1;
+            }
+        }
+
+        private static int Run(string[] args)
+        {
             // "TBT5Star --collect" prints the USB report to the console instead of opening the window.
             if (args.Contains("--collect", StringComparer.OrdinalIgnoreCase))
             {
@@ -18,7 +34,8 @@ namespace TBT5Star
 
             // "TBT5Star --usb4" prints the USB4 driver's link and cable details (administrator only);
             // "--usb4=trace.etl" reads them from a saved trace instead.
-            if (args.FirstOrDefault(a => a.StartsWith("--usb4", StringComparison.OrdinalIgnoreCase)) is { } usb4Arg)
+            if (args.FirstOrDefault(a => a.Equals("--usb4", StringComparison.OrdinalIgnoreCase)
+                    || a.StartsWith("--usb4=", StringComparison.OrdinalIgnoreCase)) is { } usb4Arg)
             {
                 AttachConsole(AttachParentProcess);
                 return PrintUsb4Links(usb4Arg.Contains('=') ? usb4Arg[(usb4Arg.IndexOf('=') + 1)..] : null);
@@ -120,8 +137,11 @@ namespace TBT5Star
 
                     while (true)
                     {
-                        if (await Task.WhenAny(next, Task.Delay(TimeSpan.FromSeconds(30), stop.Token)) == next)
+                        using CancellationTokenSource keepAliveTimer = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                        Task keepAlive = Task.Delay(TimeSpan.FromSeconds(30), keepAliveTimer.Token);
+                        if (await Task.WhenAny(next, keepAlive) == next)
                         {
+                            await keepAliveTimer.CancelAsync(); // don't leave a timer pending for every event
                             if (!await next)
                             {
                                 break;
@@ -142,6 +162,19 @@ namespace TBT5Star
                 {
                     // page closed or app shutting down
                 }
+                finally
+                {
+                    // Disposing an async iterator while its MoveNextAsync is still pending throws NotSupportedException,
+                    // so let the pending read finish (cancelled) before the enumerator is disposed.
+                    await stop.CancelAsync();
+                    try
+                    {
+                        await next;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }
             });
 
             return app;
@@ -152,7 +185,15 @@ namespace TBT5Star
             IReadOnlyList<Usb4Link>? links;
             if (traceFile is not null)
             {
-                links = Usb4Diagnostics.ReadTraceFile(traceFile);
+                try
+                {
+                    links = Usb4Diagnostics.ReadTraceFile(traceFile);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+                {
+                    Console.Error.WriteLine($"Could not read the trace file: {ex.Message}");
+                    return 1;
+                }
             }
             else
             {

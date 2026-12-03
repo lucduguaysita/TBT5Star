@@ -7,7 +7,7 @@ to start, drives that overheat or throttle.
 It is built for docks and fast external storage (Thunderbolt 5 / USB4 enclosures in particular), where the
 question is usually *"is this running as fast as it should, and if not, why?"*
 
-![The device list: controllers, hubs, docks and devices](docs/screenshots/devices.png)
+![The device list: controllers, hubs, docks and devices, joined by arrows coloured by link speed](docs/screenshots/devices.png)
 
 ## Features
 
@@ -29,6 +29,9 @@ question is usually *"is this running as fast as it should, and if not, why?"*
   adds what their USB-C controller read from the cable: the **rated speed in the cable's e-marker** (e.g. *80
   Gbit/s, USB4 Gen 4*, or *40 Gbit/s, Thunderbolt 3*), active or passive, optical or copper, USB4 or Thunderbolt 3
   mode, and which way round the plug is.
+- **Monitors on docks**: the monitors plugged into each USB4 / Thunderbolt dock, under that dock and in the
+  topology, with their resolution, refresh rate and the DisplayPort tunnel bandwidth they reserve
+  (administrator).
 - **Drive temperature**: current temperature, coloured against the drive's own warning and critical limits.
 - **Thermal throttling**: for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures),
   whether the drive is throttling right now, and its lifetime throttle counters.
@@ -46,6 +49,28 @@ Everything works **without administrator rights**, except the USB4 cable and lin
 gives an administrator. The shield menu in the menu bar can restart TBT5Star as administrator, or always start
 it that way.
 
+## What's new in 1.3.0
+
+- **Monitors on a dock**: run as administrator, each USB4 / Thunderbolt dock shows its DisplayPort tunnels and
+  the bandwidth they reserve (e.g. *1 display · 13 Gbit/s reserved (up to 35.5)*), and the monitors plugged into
+  it with their resolution and refresh rate; the topology draws them behind the dock. Without administrator
+  rights, monitors Windows itself reports as tunneled are listed with the dock unknown.
+- **Link-speed arrows on the device list**: rounded arrows run from each controller, hub and dock to the devices
+  behind it, coloured by link speed with the same colours as the topology (dashed through a PCIe tunnel). Hover
+  a device for its link.
+- **Easier-to-read topology**: each level of the star is a shaded band with a clearer ring.
+- **The app icon** in the menu bar.
+- **Fixes**:
+  - The throughput sampler no longer runs at start-up when no page needs it, and no longer holds the pages up
+    while a slow drive answers.
+  - Closing a page with live updates no longer causes an error.
+  - A start-up failure shows an error dialog instead of closing silently.
+  - Settings are saved so that a crash mid-save can't corrupt them.
+  - `--usb4=trace.etl` with an unreadable file prints an error instead of crashing.
+  - The "device supports …" note on a USB4 link now gives its unit (Gbit/s).
+- **Unit tests**: 320 xUnit tests of the logic that needs no hardware (link speeds, the topology, cables and
+  link verdicts, matching monitors to docks, device names). Run them with `dotnet test`.
+
 ## What's new in 1.2.0
 
 - **The cable's rated speed, from its e-marker**: decoded from the driver's `CableInfo` value for Intel
@@ -59,15 +84,25 @@ it that way.
 
 ### Topology
 
-Lines coloured by link speed; the dashed line is a PCIe tunnel over USB4 to an NVMe SSD in a Thunderbolt 5 dock.
+Lines coloured by link speed, on a shaded band per level. Dashed lines are tunnels over USB4 through a Thunderbolt 5
+dock: PCIe to two NVMe SSDs, and DisplayPort to a monitor. The highlighted lines are cables Windows' USB4 driver
+identified.
 
 ![USB topology: a star diagram centred on the computer](docs/screenshots/topology.png)
 
 ### Throughput
 
-Two NVMe SSDs in a Thunderbolt 5 dock, against their link maximum, with temperature and throttling state.
+Two NVMe SSDs behind a Thunderbolt 5 dock, against their link maximum (PCIe 3.0 ×4, and a PCIe tunnel over the
+dock's USB4 link), with IOPS, temperature and throttling state.
 
 ![Throughput charts of two SSDs in a Thunderbolt 5 dock](docs/screenshots/throughput.png)
+
+### USB4 / Thunderbolt links
+
+Run as administrator: what each link runs at and why, the cable's rated speed from its e-marker, link errors, the
+monitor on the dock's DisplayPort tunnel and the bandwidth it reserves, and the firmware version.
+
+![USB4 link details: link speed, cable, displays and firmware of a Thunderbolt 5 dock and a Thunderbolt 3 drive](docs/screenshots/usb4-links.png)
 
 ### Events
 
@@ -98,6 +133,15 @@ dotnet run
 ```
 
 Or open `TBT5Star.slnx` in Visual Studio and press F5.
+
+### Tests
+
+```powershell
+dotnet test tests/TBT5Star.Tests
+```
+
+The tests cover the logic that needs no hardware (link speeds, building the topology, naming devices); what
+TBT5Star reads from real devices is checked by hand.
 
 ### A self-contained build
 
@@ -130,6 +174,7 @@ random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is r
 | USB4 link speed and width | Properties the USB4 driver sets on each router (`{5DF7E321-1C1B-4CE2-B4FA-55F4A5BC2CB6}`, 20 and 21; undocumented) |
 | USB4 cable, supported speeds, link errors (administrator) | The USB4 driver's trace events (`Microsoft.Windows.USB.USB4.DeviceRouter` / `.HostRouter`), read for under a second with [TraceEvent](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent) |
 | Cable e-marker speed, plug orientation (administrator, Intel chips) | The same events' `CableInfo` value: a raw register of the dock's or device's Thunderbolt chip, decoded as the status word its USB-C (PD) controller hands it (layout as in Linux `tps6598x.h`; undocumented by Microsoft) |
+| Monitors and how they are connected | Windows' display configuration (`QueryDisplayConfig`), matched to docks through the USB4 driver's DisplayPort tunnels |
 | Disk throughput | Disk performance counters (`IOCTL_DISK_PERFORMANCE`) |
 | Network throughput | The adapter's statistics |
 | Drive temperature | `IOCTL_STORAGE_QUERY_PROPERTY`, `StorageDeviceTemperatureProperty` |
@@ -167,8 +212,10 @@ being safely removed.
 | `Elevation.cs`, `AppSettings.cs` | Restarting as administrator, and the saved "always start as administrator" setting |
 | `ThroughputProbes.cs`, `ThroughputMonitor.cs` | Throughput, temperature and throttling sampling |
 | `DeviceWatcher.cs`, `DeviceLog.cs`, `LiveEvents.cs` | Plug / unplug detection, the event log, live updates to the pages |
+| `Displays.cs` | Monitors, and which dock each is plugged into |
 | `HardwareIds.cs`, `Resources/` | Name lookups in `usb.ids` / `pci.ids` |
 | `Pages/`, `wwwroot/` | The pages, scripts and styles |
+| `tests/TBT5Star.Tests/` | Unit tests (xUnit) |
 | `docs/screenshots/` | The pictures in this README |
 
 ## Contributing

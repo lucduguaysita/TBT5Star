@@ -31,7 +31,15 @@ namespace TBT5Star
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             await Task.Yield(); // don't hold up the app's start with the first read of the tree
-            _fingerprint = Fingerprint(collector.Collect());
+            try
+            {
+                _fingerprint = Fingerprint(collector.Collect());
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Reading the device tree at startup failed");
+            }
+
             IntPtr handle = Register();
             if (handle == IntPtr.Zero)
             {

@@ -148,7 +148,7 @@ namespace TBT5Star
             string label = $"USB4 {total} Gbit/s ({lanes} × {lane})";
             if (deviceMax is not null && deviceMax.BytesPerSecond > total * 1e9 / 8)
             {
-                label += $", device supports {deviceMax.BytesPerSecond * 8 / 1e9:0}";
+                label += $", device supports {deviceMax.BytesPerSecond * 8 / 1e9:0} Gbit/s";
             }
 
             return new LinkSpeed(total * 1e9 / 8, label);
@@ -157,6 +157,23 @@ namespace TBT5Star
         /// <summary>What a PCIe tunnel can carry over a USB4 link: about 80% of the link.</summary>
         public static LinkSpeed TunnelOver(LinkSpeed usb4) =>
             new(usb4.BytesPerSecond * 0.8, $"PCIe tunnel over {usb4.Label}");
+
+        // Colour tiers of a link line, upper bounds in bit/s: the topo-speed-N classes in site.css.
+        // Must match SPEED_TIERS and GEN_SPEED in topology.js.
+        private static readonly double[] SpeedTiers = [12e6, 480e6, 5e9, 10e9, 20e9, double.PositiveInfinity];
+
+        /// <summary>The colour tier ("0" slowest to "5" fastest, or "unknown") of a link of <paramref name="bitsPerSecond"/>.</summary>
+        public static string SpeedTier(double? bitsPerSecond) =>
+            bitsPerSecond is not { } bits ? "unknown" : Array.FindIndex(SpeedTiers, max => bits <= max * 1.01).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>A controller's own link isn't measured: what its generation can do, in bit/s.</summary>
+        public static double GenerationBits(UsbGeneration generation) => generation switch
+        {
+            UsbGeneration.Usb1 => 12e6,
+            UsbGeneration.Usb2 => 480e6,
+            UsbGeneration.Usb3 => 5e9,
+            _ => 40e9,
+        };
 
         public static string Format(LinkSpeed link)
         {

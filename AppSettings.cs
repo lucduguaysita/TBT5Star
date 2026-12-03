@@ -35,7 +35,9 @@ namespace TBT5Star
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+                string temp = FilePath + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this, JsonOptions));
+                File.Move(temp, FilePath, overwrite: true); // never leave a half-written file behind
                 return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)

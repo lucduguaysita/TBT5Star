@@ -98,7 +98,8 @@ namespace TBT5Star
         /// <summary>Messages from site.js: <c>{ type: "restart-admin" }</c> and <c>{ type: "always-admin", value: bool }</c>.</summary>
         private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out Uri? source) || !IsOwn(source))
+            // Only the app's own pages (not about: or data: ones) may ask for a restart.
+            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out Uri? source) || source.Scheme != _home.Scheme || !IsOwn(source))
             {
                 return;
             }

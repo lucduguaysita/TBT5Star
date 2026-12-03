@@ -5,5 +5,8 @@
     <File Path="README.md" />
     <File Path="SECURITY.md" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TBT5Star.Tests/TBT5Star.Tests.csproj" />
+  </Folder>
   <Project Path="TBT5Star.csproj" />
 </Solution>
