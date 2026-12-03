@@ -53,29 +53,30 @@ namespace TBT5Star
             }
 
             byte speed = info[23];
-            if (speed < 3)
+            if (speed < 2)
             {
-                return speed switch
-                {
-                    0 => new LinkSpeed(1.5e6 / 8, "USB 1.x Low Speed (1.5 Mbit/s)"),
-                    1 => new LinkSpeed(12e6 / 8, "USB 1.x Full Speed (12 Mbit/s)"),
-                    _ => new LinkSpeed(480e6 / 8, "USB 2.0 (480 Mbit/s)"),
-                };
+                return speed == 0
+                    ? new LinkSpeed(1.5e6 / 8, "USB 1.x Low Speed (1.5 Mbit/s)")
+                    : new LinkSpeed(12e6 / 8, "USB 1.x Full Speed (12 Mbit/s)");
             }
 
-            // SuperSpeed: ask whether it runs at SuperSpeedPlus (10 Gbit/s). USB_NODE_CONNECTION_INFORMATION_EX_V2:
-            // ConnectionIndex @0, Length @4, SupportedUsbProtocols @8 (in: we understand USB 3), Flags @12.
+            // The legacy Speed field can say High Speed for a device running at SuperSpeed, so, like USBView, let the
+            // V2 flags decide. USB_NODE_CONNECTION_INFORMATION_EX_V2: ConnectionIndex @0, Length @4,
+            // SupportedUsbProtocols @8 (in: USB 1.1, 2.0 and 3.0 understood), Flags @12.
             byte[] v2 = new byte[16];
             BitConverter.TryWriteBytes(v2.AsSpan(0, 4), port);
             BitConverter.TryWriteBytes(v2.AsSpan(4, 4), (uint)v2.Length);
-            BitConverter.TryWriteBytes(v2.AsSpan(8, 4), 0x4u);
-            bool plus = DeviceIoControl(hub, IoctlConnectionInfoExV2, v2, (uint)v2.Length, v2, (uint)v2.Length, out uint gotV2, IntPtr.Zero)
+            BitConverter.TryWriteBytes(v2.AsSpan(8, 4), 0x7u);
+            uint flags = DeviceIoControl(hub, IoctlConnectionInfoExV2, v2, (uint)v2.Length, v2, (uint)v2.Length, out uint gotV2, IntPtr.Zero)
                 && gotV2 >= 16
-                && (BitConverter.ToUInt32(v2, 12) & 0x4) != 0;   // DeviceIsOperatingAtSuperSpeedPlusOrHigher
+                ? BitConverter.ToUInt32(v2, 12)
+                : 0;
+            bool super = (flags & 0x1) != 0 || speed >= 3;   // DeviceIsOperatingAtSuperSpeedOrHigher
+            bool plus = (flags & 0x4) != 0;                  // DeviceIsOperatingAtSuperSpeedPlusOrHigher
 
-            return plus
-                ? new LinkSpeed(10e9 / 8, "USB 3.2 Gen 2 (10 Gbit/s)")
-                : new LinkSpeed(5e9 / 8, "USB 3.2 Gen 1 (5 Gbit/s)");
+            return plus ? new LinkSpeed(10e9 / 8, "USB 3.2 Gen 2 (10 Gbit/s)")
+                : super ? new LinkSpeed(5e9 / 8, "USB 3.2 Gen 1 (5 Gbit/s)")
+                : new LinkSpeed(480e6 / 8, "USB 2.0 (480 Mbit/s)");
         }
 
         /// <summary>A PCIe link from DEVPKEY_PciDevice_CurrentLinkSpeed (1 = 2.5 GT/s … 6 = 64 GT/s) and its lane count.</summary>
