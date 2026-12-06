@@ -162,6 +162,96 @@ else
         </section>
     }
 
+    <section id="usbc-power" class="mb-4">
+        <h2 class="h5 border-bottom pb-1">USB-C power <small class="text-body-secondary">(experimental)</small></h2>
+        @if (Model.Battery is not null)
+        {
+            <p class="small mb-2">@Model.Battery.Text</p>
+        }
+        @if (!Model.WindowsManagesUsbC)
+        {
+            <p class="small text-body-secondary mb-2">
+                This PC's USB-C ports aren't managed by Windows: no UCSI or TCPCI device, so Windows' USB Connector Manager isn't
+                loaded. Their firmware negotiates USB Power Delivery on its own and tells Windows nothing about it, as on many
+                desktops and Thunderbolt add-in cards.
+            </p>
+        }
+        else if (Model.PowerListeningSince is null)
+        {
+            <p class="small text-body-secondary mb-2">
+                @if (Model.PowerError is not null)
+                {
+                    <span class="text-warning-emphasis">Could not listen to Windows' USB-C events: @Model.PowerError</span>
+                }
+                else
+                {
+                    <span>
+                        What a charger or dock offers (its Power Delivery voltages and currents), the contract agreed and the
+                        charging state come from Windows' USB Connector Manager, which only tells an administrator.
+                    </span>
+                    <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-admin-restart hidden>Restart as administrator&hellip;</button>
+                }
+            </p>
+        }
+        else
+        {
+            <p class="small text-body-secondary mb-2">
+                Windows reports USB-C power only when something changes. Listening since
+                @Model.PowerListeningSince.Value.ToString("HH:mm:ss"): unplug and plug back a charger, dock or device to see it here.
+            </p>
+            @foreach (var c in Model.UsbCConnectors)
+            {
+                <div class="card mb-2 usbc-connector" title="Last change @c.LastChange.ToString("HH:mm:ss")">
+                    <div class="card-header d-flex flex-wrap align-items-baseline gap-2">
+                        <span class="fw-semibold">@c.Name</span>
+                        @if (c.Charge is { HasPower: true } charge)
+                        {
+                            <span class="text-body-secondary small">@charge.Text</span>
+                        }
+                        else if (c.PartnerMaxWatts is { } watts)
+                        {
+                            <span class="text-body-secondary small">up to @watts.ToString("0.#") W offered</span>
+                        }
+                        @if (c.ChargingNeedsAttention)
+                        {
+                            <span class="badge text-bg-warning">@c.ChargingText</span>
+                        }
+                    </div>
+                    <div class="card-body py-2 small">
+                        <dl class="row mb-0">
+                            @foreach (var (label, value) in c.Facts)
+                            {
+                                <dt class="col-sm-3">@label</dt>
+                                <dd class="col-sm-9 mb-1">@value</dd>
+                            }
+                            @if (c.Charge is { } raw)
+                            {
+                                <dt class="col-sm-3">Raw values</dt>
+                                <dd class="col-sm-9 mb-0 font-monospace text-body-secondary">@raw.RawText</dd>
+                            }
+                        </dl>
+                    </div>
+                </div>
+            }
+            @foreach (var input in Model.OtherChargeInputs)
+            {
+                <p class="small mb-1">Charging input @input.PortId: @input.Text <span class="font-monospace text-body-secondary">(@input.RawText)</span></p>
+            }
+            @if (Model.PowerEvents.Count > 0)
+            {
+                <details class="small">
+                    <summary class="text-body-secondary">What Windows reported (@Model.PowerEvents.Count events, newest first)</summary>
+                    <ul class="list-unstyled font-monospace mt-1 mb-0">
+                        @foreach (var e in Model.PowerEvents)
+                        {
+                            <li><span class="text-body-secondary">@e.Time.ToString("HH:mm:ss.fff")</span> @e.Name: @e.Fields</li>
+                        }
+                    </ul>
+                </details>
+            }
+        }
+    </section>
+
     <section class="mb-4">
         <h2 class="h5 border-bottom pb-1">External PCIe devices <small class="text-body-secondary">(tunneled through USB4 / Thunderbolt)</small></h2>
         @if (Model.Report.TunneledPcieDevices.Count == 0)
@@ -178,5 +268,9 @@ else
 }
 
 @section Scripts {
-    <script>tb5Devices.onChange(() => tb5Devices.reloadMain());</script>
+    <script>
+        tb5Devices.onChange(() => tb5Devices.reloadMain());
+        // USB-C power events come in bursts (the server sends at most one a second): refresh once they settle.
+        { let t = 0; tb5Live.on('power', () => { clearTimeout(t); t = setTimeout(() => tb5Devices.reloadMain(), 1500); }); }
+    </script>
 }

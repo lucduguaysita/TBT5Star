@@ -16,6 +16,7 @@ namespace TBT5Star
     /// <param name="Link">The link it is connected with (USB speed, PCIe lanes, USB4 version), when known.</param>
     /// <param name="WindowsName">Windows' own name, when <paramref name="Name"/> was looked up in the ID databases instead.</param>
     /// <param name="Problem">Windows' problem code ("Code 43"); 0 when the device works.</param>
+    /// <param name="ContainerId">Windows' ContainerId, shared by the parts of one physical device; null for the computer's own.</param>
     public sealed record UsbDevice(
         string Kind,
         string Name,
@@ -26,7 +27,8 @@ namespace TBT5Star
         IReadOnlyList<MeterSource> Meters,
         LinkSpeed? Link = null,
         string? WindowsName = null,
-        int Problem = 0)
+        int Problem = 0,
+        Guid? ContainerId = null)
     {
         /// <summary>One function of a multi-function device (instance id contains <c>&amp;MI_xx</c>).</summary>
         public bool IsInterface => InstanceId.Contains("&MI_", StringComparison.OrdinalIgnoreCase);
@@ -41,13 +43,16 @@ namespace TBT5Star
 
     /// <summary>A USB host controller or a USB4 / Thunderbolt host router, with what hangs off it.</summary>
     /// <param name="IsTunneled">True when the controller itself sits in a dock or device reached over a PCIe tunnel.</param>
+    /// <param name="Usb4HostId">For an xHCI that is another function of a USB4 host router's PCI device: that host router.
+    /// The USB 3 tunnels to USB4 docks come out of it, so a dock's USB 3 hub is listed here, not under the dock.</param>
     public sealed record UsbController(
         UsbGeneration Generation,
         string Name,
         string InstanceId,
         bool IsTunneled,
         IReadOnlyList<UsbDevice> Devices,
-        string? WindowsName = null)
+        string? WindowsName = null,
+        string? Usb4HostId = null)
     {
         public string Label => LabelFor(Generation);
 

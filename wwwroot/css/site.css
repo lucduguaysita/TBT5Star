@@ -266,6 +266,19 @@ body {
 }
 .topo-node.depth-0 .topo-label { font-size: 13px; font-weight: 600; }
 
+/* A dock: one box (and one cable) for its USB4 router, its USB 3 and USB 2 hubs and its PCIe devices */
+.topo-box { stroke-width: 3; }
+.topo-carries {
+  font-size: 10px;
+  text-anchor: middle;
+  fill: var(--bs-secondary-color);
+  paint-order: stroke;
+  stroke: var(--bs-body-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.topo-legend i.box { width: 1.1rem; height: 0.8rem; border-radius: 3px; border: 2px solid var(--usb-gen-4); background: transparent; }
+
 /* Throughput page (colours are the tokens at the top of this file) */
 .tp-stale { opacity: 0.6; transition: opacity .3s; }
 

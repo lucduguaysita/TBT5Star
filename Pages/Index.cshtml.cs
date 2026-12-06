@@ -2,7 +2,7 @@
 
 namespace TBT5Star.Pages
 {
-    public class IndexModel(TBT5StarCollector collector, Usb4Diagnostics usb4) : PageModel
+    public class IndexModel(TBT5StarCollector collector, Usb4Diagnostics usb4, PowerDeliveryMonitor? power = null) : PageModel
     {
         public UsbReport Report { get; private set; } = null!;
 
@@ -20,10 +20,28 @@ namespace TBT5Star.Pages
         /// <summary>What a PCIe tunnel through the first USB4 dock can carry (as the Topology page caps tunneled devices).</summary>
         public LinkSpeed? TunnelCap { get; private set; }
 
+        /// <summary>The PC's batteries and whether it's on external power: readable by anyone.</summary>
+        public BatteryState? Battery { get; private set; }
+
+        /// <summary>USB-C power events are being received (administrator).</summary>
+        public DateTime? PowerListeningSince => power?.ListeningSince;
+
+        public string? PowerError => power?.Error;
+
+        /// <summary>Windows' USB Connector Manager is loaded: there is a USB-C port whose power Windows can report.</summary>
+        public bool WindowsManagesUsbC => PowerDeliveryMonitor.WindowsManagesUsbC;
+
+        public IReadOnlyList<UsbCConnector> UsbCConnectors => power?.State.Connectors ?? [];
+
+        public IReadOnlyList<ChargeInput> OtherChargeInputs => power?.State.OtherChargeInputs ?? [];
+
+        public IReadOnlyList<UsbCPowerEvent> PowerEvents => power?.State.Events ?? [];
+
         public async Task OnGetAsync(CancellationToken cancel)
         {
             // The device tree is cheap to walk, so take a fresh snapshot on every visit.
             Report = collector.Collect();
+            Battery = BatteryState.Read();
 
             List<UsbDevice> routers = Walk(Report.Controllers.Where(c => c.Generation == UsbGeneration.Usb4).SelectMany(c => c.Devices))
                 .Where(d => d.Kind == "USB4 / Thunderbolt router")

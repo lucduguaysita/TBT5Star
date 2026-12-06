@@ -41,6 +41,15 @@ namespace TBT5Star
                 return PrintUsb4Links(usb4Arg.Contains('=') ? usb4Arg[(usb4Arg.IndexOf('=') + 1)..] : null);
             }
 
+            // "TBT5Star --pd" listens to the USB-C power events while devices are plugged in (administrator only);
+            // "--pd=trace.etl" reads them from a saved trace instead.
+            if (args.FirstOrDefault(a => a.Equals("--pd", StringComparison.OrdinalIgnoreCase)
+                    || a.StartsWith("--pd=", StringComparison.OrdinalIgnoreCase)) is { } pdArg)
+            {
+                AttachConsole(AttachParentProcess);
+                return PrintUsbCPower(pdArg.Contains('=') ? pdArg[(pdArg.IndexOf('=') + 1)..] : null);
+            }
+
             // "TBT5Star --admin", or "Always start as administrator" from the menu bar: relaunch through the UAC
             // prompt before anything starts. If the prompt is declined, carry on without administrator rights.
             bool wantAdmin = args.Contains("--admin", StringComparer.OrdinalIgnoreCase) || AppSettings.Current.AlwaysRunAsAdmin;
@@ -88,6 +97,8 @@ namespace TBT5Star
             builder.Services.AddRazorPages();
             builder.Services.AddSingleton<TBT5StarCollector>();
             builder.Services.AddSingleton<Usb4Diagnostics>();
+            builder.Services.AddSingleton<PowerDeliveryMonitor>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<PowerDeliveryMonitor>());
             builder.Services.AddSingleton<ThroughputMonitor>();
             builder.Services.AddSingleton<LiveEvents>();
             builder.Services.AddSingleton<DeviceWatcher>();
@@ -254,6 +265,67 @@ namespace TBT5Star
                     : $"plugged into {links.FirstOrDefault(l => l.InstanceId == dock)?.Name ?? dock}";
                 Console.WriteLine($"  {m.Name}: {m.ModeText}; Windows reports {m.ConnectionText}; graphics vendor 0x{m.AdapterVendorId:X4}; {where}");
                 Console.WriteLine($"    {m.InstanceId}");
+            }
+            return 0;
+        }
+
+        private static int PrintUsbCPower(string? traceFile)
+        {
+            UsbCPowerState state;
+            if (traceFile is not null)
+            {
+                try
+                {
+                    state = PowerDeliveryMonitor.ReadTraceFile(traceFile);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+                {
+                    Console.Error.WriteLine($"Could not read the trace file: {ex.Message}");
+                    return 1;
+                }
+            }
+            else
+            {
+                if (!PowerDeliveryMonitor.Available)
+                {
+                    Console.Error.WriteLine("The USB-C power events need administrator rights: run this from an elevated prompt.");
+                    return 2;
+                }
+                if (!PowerDeliveryMonitor.WindowsManagesUsbC)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine(BatteryState.Read()?.Text ?? "Battery state not available");
+                    Console.WriteLine("This PC's USB-C ports aren't managed by Windows (its USB Connector Manager, UcmCx.sys, isn't loaded:");
+                    Console.WriteLine("no UCSI or TCPCI device). Their firmware handles USB Power Delivery and tells Windows nothing about it.");
+                    return 0;
+                }
+
+                using var monitor = new PowerDeliveryMonitor(
+                    Microsoft.Extensions.Logging.Abstractions.NullLogger<PowerDeliveryMonitor>.Instance, new LiveEvents());
+                monitor.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+                if (monitor.Error is not null)
+                {
+                    Console.Error.WriteLine($"Could not listen to the USB-C power events: {monitor.Error}");
+                    return 1;
+                }
+                Console.WriteLine("Listening for 60 seconds: unplug and plug back a charger, dock or device now.");
+                Thread.Sleep(TimeSpan.FromSeconds(60));
+                monitor.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+                state = monitor.State;
+            }
+
+            Console.WriteLine();
+            Console.WriteLine(BatteryState.Read()?.Text ?? "Battery state not available");
+            Console.WriteLine();
+            foreach (string line in UsbCPowerText.Describe(state))
+            {
+                Console.WriteLine(line);
+            }
+            Console.WriteLine();
+            Console.WriteLine("Events, oldest first:");
+            foreach (UsbCPowerEvent e in state.Events.Reverse())
+            {
+                Console.WriteLine($"  {e.Time:HH:mm:ss.fff} {e.Name}: {e.Fields}");
             }
             return 0;
         }

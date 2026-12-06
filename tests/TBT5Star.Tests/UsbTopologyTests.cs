@@ -359,6 +359,148 @@ namespace TBT5Star.Tests
             Assert.Equal(2, UsbTopology.Descendants(host).Count());
         }
 
+        // ---------- a dock is one box, however many controllers Windows lists its parts under ----------
+
+        private const string PchXhci = @"PCI\VEN_8086&DEV_7E7D&SUBSYS_00000000&REV_20\3&11583659&0&A0";
+        private const string TbtXhci = @"PCI\VEN_8086&DEV_7EC0&SUBSYS_00000000&REV_10\3&11583659&0&68";
+        private const string DockHub3 = @"USB\VID_8087&PID_5787\1";
+        private const string DockHub2 = @"USB\VID_8087&PID_5786\2";
+        private const string DockInnerHub = @"USB\VID_2109&PID_2822\3";
+        private const string BillboardId = @"USB\VID_2B89&PID_5D10\4";
+        private const string WebcamId = @"USB\VID_046D&PID_085E\5";
+        private const string KeyboardId = @"USB\VID_046D&PID_C33F\6";
+        private static readonly Guid DockContainer = new("11111111-2222-3333-4444-555555555555");
+        private static readonly LinkSpeed Usb10 = Gbps(10, "USB 3.2 Gen 2 (10 Gbit/s)");
+        private static readonly LinkSpeed Usb480 = new(480e6 / 8, "USB 2.0 (480 Mbit/s)");
+
+        // A Thunderbolt 5 dock as Windows sees it: a router under the USB4 host, an NVMe drive in the PCIe tunnel, its
+        // USB 3 hub under the xHCI paired with the USB4 host, and the USB 2 half of that hub under the chipset's xHCI.
+        private static UsbReport SplitDockReport(Guid? routerContainer = null, bool secondTunnelHub = false)
+        {
+            UsbDevice dock = Device(DockId, "USB4 / Thunderbolt router", "USB4 Router (2.0), Ugreen", DeviceCategory.Dock, Usb4Link40, container: routerContainer);
+            UsbController usb4 = Controller(UsbGeneration.Usb4, Usb4Host, Device(@"USB4\ROOT_DEVICE_ROUTER\5&1", "USB4 root router", children: [dock]));
+
+            UsbDevice ethernet = Device(EthernetId, name: "Realtek USB GbE", category: DeviceCategory.Network, link: Usb5);
+            UsbDevice hub3 = Device(DockHub3, "Hub", "USB3 HUB (Intel)", DeviceCategory.Hub, Usb10, children: [ethernet], container: DockContainer);
+            List<UsbDevice> tunnelHubs = [hub3];
+            if (secondTunnelHub)
+            {
+                tunnelHubs.Add(Device(@"USB\VID_05E3&PID_0626\9", "Hub", "Genesys hub", DeviceCategory.Hub, Usb5, container: Guid.NewGuid()));
+            }
+
+            UsbController tbt = Controller(UsbGeneration.Usb3, TbtXhci, Device(@"USB\ROOT_HUB30\4&2", "Root hub", children: tunnelHubs)) with { Usb4HostId = Usb4Host };
+
+            UsbDevice billboard = Device(BillboardId, name: "TBT5 Docking Station 17-in-1", link: Usb480, container: DockContainer);
+            UsbDevice webcam = Device(WebcamId, name: "Logitech BRIO", category: DeviceCategory.Camera, link: Usb480, container: Guid.NewGuid());
+            UsbDevice inner = Device(DockInnerHub, "Hub", "USB2.0 Hub (VIA Labs)", DeviceCategory.Hub, Usb480, children: [billboard, webcam], container: DockContainer);
+            UsbDevice hub2 = Device(DockHub2, "Hub", "USB2.0 Hub (Intel)", DeviceCategory.Hub, Usb480, children: [inner], container: DockContainer);
+            UsbDevice keyboard = Device(KeyboardId, name: "Logitech G815", category: DeviceCategory.Keyboard, link: Gbps(0.012, "USB 1.1 (12 Mbit/s)"));
+            UsbController pch = Controller(UsbGeneration.Usb3, PchXhci, Device(@"USB\ROOT_HUB30\4&1", "Root hub", children: [keyboard, hub2]));
+
+            UsbDevice nvme = Device(NvmeId, name: "Samsung SSD 990 PRO", category: DeviceCategory.Storage, link: Pcie4x4);
+            return Report([usb4, pch, tbt], [nvme]);
+        }
+
+        [Fact]
+        public void A_dock_split_across_controllers_is_one_box()
+        {
+            TopologyNode host = UsbTopology.Build(SplitDockReport(), "PC");
+            TopologyNode dock = ById(host)[DockId];
+
+            Assert.True(dock.Box);
+            // Its hubs are folded away; the identity device names the box; what is plugged in hangs off it.
+            Assert.Equal("TBT5 Docking Station 17-in-1", dock.Label);
+            Assert.StartsWith("USB4 Router (2.0), Ugreen\n", dock.Detail);
+            Assert.Equal([NvmeId, EthernetId, WebcamId], dock.Children.Select(c => c.Id));
+            Assert.DoesNotContain(UsbTopology.Descendants(host), d => d.Node.Kind == "Hub" || d.Node.Id == BillboardId);
+
+            Assert.Equal(["PCIe", "USB 3", "USB 2"], dock.Carries);
+            Assert.Contains("\nAlso reached through: USB 3.2 Gen 2 (10 Gbit/s), tunneled over USB4; USB 2.0 (480 Mbit/s)", dock.Detail);
+        }
+
+        [Fact]
+        public void Each_controller_reaching_a_dock_has_a_path_into_it()
+        {
+            TopologyNode host = UsbTopology.Build(SplitDockReport(), "PC");
+            List<DockPath> paths = ById(host)[DockId].Paths!;
+
+            Assert.Equal(2, paths.Count);
+            Assert.Equal(TbtXhci, paths[0].From);
+            Assert.Equal(10e9, paths[0].LinkBits!.Value, 1e-3);
+            Assert.Equal("USB 3.2 Gen 2 (10 Gbit/s), tunneled over USB4\nfrom USB 3.x controller (USB4 tunnels) to USB3 HUB (Intel), inside TBT5 Docking Station 17-in-1", paths[0].Description);
+            Assert.Equal(PchXhci, paths[1].From);
+            Assert.Equal(480e6, paths[1].LinkBits!.Value, 1e-3);
+
+            // The controllers keep only what isn't in the dock, and sit either side of the USB4 host router.
+            Assert.Equal([PchXhci, Usb4Host, TbtXhci], host.Children.Select(c => c.Id));
+            Assert.Equal([KeyboardId], host.Children[0].Children.Select(c => c.Id));
+            Assert.Empty(host.Children[2].Children);
+
+            // The xHCI paired with the USB4 host router says what it is; the chipset's doesn't change.
+            Assert.Equal("USB 3.x controller (USB4 tunnels)", host.Children[2].Label);
+            Assert.StartsWith(UsbTopology.Usb4TunnelsNote, host.Children[2].Detail);
+            Assert.Equal("USB 3.x controller", host.Children[0].Label);
+        }
+
+        [Fact]
+        public void Two_hubs_on_the_tunnel_controller_are_matched_by_container_only()
+        {
+            // Unknown router container and two hubs: the dock's can't be told apart from a hub in the other USB-C port.
+            TopologyNode guessed = UsbTopology.Build(SplitDockReport(secondTunnelHub: true), "PC");
+            Assert.Null(ById(guessed)[DockId].Paths);
+            Assert.Contains(DockHub3, ById(guessed).Keys);
+
+            // The router in the dock's container settles it, and the other hub stays where it is.
+            TopologyNode matched = UsbTopology.Build(SplitDockReport(routerContainer: DockContainer, secondTunnelHub: true), "PC");
+            Assert.Equal([TbtXhci, PchXhci], ById(matched)[DockId].Paths!.Select(p => p.From));
+            Assert.Single(matched.Children.Single(c => c.Id == TbtXhci).Children, c => c.Label == "Genesys hub");
+        }
+
+        [Fact]
+        public void A_daisy_chained_docks_hub_goes_to_its_own_dock()
+        {
+            Guid second = Guid.NewGuid();
+            const string Dock2 = @"USB4\VID_8087&PID_5786\7&1";
+            const string Dock2Hub = @"USB\VID_8087&PID_0B26\8";
+            UsbDevice drive = Device(@"USB\VID_0BC2&PID_2344\9", name: "Seagate", category: DeviceCategory.Storage, link: Usb5);
+            UsbDevice hub2 = Device(Dock2Hub, "Hub", "Dock 2 hub", DeviceCategory.Hub, Usb10, children: [drive], container: second);
+            UsbDevice hub1 = Device(DockHub3, "Hub", "Dock 1 hub", DeviceCategory.Hub, Usb10, children: [hub2], container: DockContainer);
+            UsbDevice router2 = Device(Dock2, "USB4 / Thunderbolt router", "Dock 2", DeviceCategory.Dock, Usb4Link40, container: second);
+            UsbDevice router1 = Device(DockId, "USB4 / Thunderbolt router", "Dock 1", DeviceCategory.Dock, Usb4Link40, children: [router2], container: DockContainer);
+            UsbReport report = Report([
+                Controller(UsbGeneration.Usb4, Usb4Host, router1),
+                Controller(UsbGeneration.Usb3, TbtXhci, hub1) with { Usb4HostId = Usb4Host }]);
+
+            Dictionary<string, TopologyNode> nodes = ById(UsbTopology.Build(report, "PC"));
+
+            Assert.Equal([Dock2], nodes[DockId].Children.Select(c => c.Id));
+            Assert.Equal([drive.InstanceId], nodes[Dock2].Children.Select(c => c.Id));
+            // Dock 2's USB 3 runs through dock 1, which its path starts from.
+            Assert.Equal(DockId, Assert.Single(nodes[Dock2].Paths!).From);
+        }
+
+        [Fact]
+        public void Without_a_usb4_router_nothing_is_grouped()
+        {
+            UsbDevice hub = Device(DockHub3, "Hub", "Hub", DeviceCategory.Hub, Usb10, container: DockContainer);
+            TopologyNode host = UsbTopology.Build(Report([Controller(UsbGeneration.Usb3, Usb3Host, hub)]), "PC");
+            Assert.Equal(DockHub3, Assert.Single(Assert.Single(host.Children).Children).Id);
+            Assert.DoesNotContain(UsbTopology.Descendants(host), d => d.Node.Box);
+        }
+
+        [Fact]
+        public void The_dock_box_is_in_the_json_and_the_grouping_keys_are_not()
+        {
+            TopologyNode host = UsbTopology.Build(SplitDockReport(), "PC");
+            string json = System.Text.Json.JsonSerializer.Serialize(host, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+
+            Assert.Contains("\"box\":true", json);
+            Assert.Contains("\"carries\":[\"PCIe\",\"USB 3\",\"USB 2\"]", json);
+            Assert.Contains($"\"paths\":[{{\"from\":{System.Text.Json.JsonSerializer.Serialize(TbtXhci)}", json);
+            Assert.DoesNotContain("containerId", json);
+            Assert.DoesNotContain("usb4HostId", json);
+        }
+
         private static TopologyNode Node(string id) => new() { Id = id, Label = id, Detail = id, Icon = "icon-usb" };
     }
 }

@@ -22,12 +22,21 @@
     let center = null;  // layout point shown in the middle of the canvas; null = middle of the drawing
     let bounds = { x: 0, y: 0, width: 0, height: 0 };
 
+    // Nodes some dock has a path from (a controller carrying one of its USB hubs): never "empty".
+    function feeders(n, into = new Set()) {
+        (n.paths || []).forEach(p => into.add(p.from));
+        (n.children || []).forEach(c => feeders(c, into));
+        return into;
+    }
+
     // Copy the tree with depth info, hiding controllers with nothing plugged in unless asked.
-    function prepare(node, depth) {
+    function prepare(node, depth, feeding = feeders(node)) {
         const children = (node.children || [])
-            .filter(c => depth !== 0 || showEmpty.checked || (c.children && c.children.length > 0))
-            .map(c => prepare(c, depth + 1));
-        return { ...node, depth, children };
+            .filter(c => depth !== 0 || showEmpty.checked || (c.children && c.children.length > 0) || feeding.has(c.id))
+            .map(c => prepare(c, depth + 1, feeding));
+        const n = { ...node, depth, children };
+        children.forEach(c => { c.parent = n; });
+        return n;
     }
 
     // How much angle (at a ring step of 1px) a subtree needs: enough for its own node
@@ -51,6 +60,32 @@
             place(c, a, a + span, step);
             a += span;
         }
+    }
+
+    // A controller that only feeds a dock (the USB4 host's own xHCI, through which the dock's USB 3 is tunneled)
+    // is part of the USB4 controller: put it right beside the USB4 host router instead of in a slot of its own.
+    function tuckFeeders(root) {
+        const nodes = all(root);
+        const taken = new Map(); // USB4 host router -> feeders put beside it on each side
+        for (const f of root.children.filter(c => c.children.length === 0)) {
+            const dock = nodes.find(n => (n.paths || []).some(p => p.from === f.id));
+            let host = dock;
+            while (host && host.depth > 1) { host = host.parent; }
+            if (!host || host === f) { continue; }
+            const side = Math.sign(normalize(f.angle - host.angle)) || 1;
+            const key = `${host.id}|${side}`;
+            const k = (taken.get(key) ?? 0) + 1;
+            taken.set(key, k);
+            f.angle = host.angle + side * k * Math.max(0.42, 110 / f.radius); // ~110px apart, room for the labels
+            f.x = f.radius * Math.cos(f.angle);
+            f.y = f.radius * Math.sin(f.angle);
+        }
+    }
+
+    function normalize(a) {
+        while (a > Math.PI) { a -= 2 * Math.PI; }
+        while (a < -Math.PI) { a += 2 * Math.PI; }
+        return a;
     }
 
     // Line colour: the speed of the link into the child, red (slowest) to blue (fastest).
@@ -103,11 +138,54 @@
         return `M${p.x},${p.y}C${c1}  ${c2} ${c.x},${c.y}`;
     }
 
+    // The points of the line from p to c (see spoke), shifted sideways by `offset` px: one wire inside a cable.
+    function strand(p, c, offset, steps = 24) {
+        const mid = (p.radius + c.radius) / 2;
+        const P = [[p.x, p.y],
+            p.depth === 0 ? [p.x, p.y] : [mid * Math.cos(p.angle), mid * Math.sin(p.angle)],
+            p.depth === 0 ? [c.x, c.y] : [mid * Math.cos(c.angle), mid * Math.sin(c.angle)],
+            [c.x, c.y]];
+        const points = [];
+        for (let i = 0; i <= steps; i++) {
+            const t = i / steps, u = 1 - t;
+            const w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+            const dw = [-3 * u * u, 3 * u * u - 6 * u * t, 6 * u * t - 3 * t * t, 3 * t * t];
+            const x = w.reduce((s, k, j) => s + k * P[j][0], 0), y = w.reduce((s, k, j) => s + k * P[j][1], 0);
+            const dx = dw.reduce((s, k, j) => s + k * P[j][0], 0), dy = dw.reduce((s, k, j) => s + k * P[j][1], 0);
+            const len = Math.hypot(dx, dy) || 1;
+            points.push([(x - dy / len * offset).toFixed(1), (y + dx / len * offset).toFixed(1)]);
+        }
+        return points;
+    }
+
+    // A dock's other paths (its USB 3 / USB 2 hubs, which Windows lists under other controllers) run inside its one
+    // cable: from their controller, around inside the ring, to where the cable starts, then along the cable as a wire.
+    function dockPath(from, dock, lane, offset) {
+        const start = dock.parent;
+        const wire = strand(start, dock, offset);
+        let d;
+        const delta = normalize(start.angle - from.angle);
+        if (from === start || Math.abs(delta) < 0.02) {
+            d = `M${from.x},${from.y}L${wire[0]}`;
+        } else {
+            const r = (from.depth === start.depth ? from.radius * 0.62 : (from.radius + start.radius) / 2) + lane * 6;
+            const turn = Math.sign(delta) * Math.min(0.12, Math.abs(delta) / 3);
+            const at = (a) => `${r * Math.cos(a)},${r * Math.sin(a)}`;
+            d = `M${from.x},${from.y}Q${at(from.angle)} ${at(from.angle + turn)}`
+                + `A${r},${r} 0 0 ${delta > 0 ? 1 : 0} ${at(start.angle - turn)}`
+                + `Q${at(start.angle)} ${wire[0]}`;
+        }
+        return d + wire.slice(1).map(p => `L${p}`).join('');
+    }
+
+    const BOX = { w: 76, h: 54 }; // a dock's box, around its icon
+
     function render() {
         const root = prepare(data, 0);
         const total = measure(root);
         const step = Math.max(MIN_RING_STEP, total / (2 * Math.PI));
         place(root, -Math.PI / 2, 1.5 * Math.PI, step);
+        tuckFeeders(root);
         const nodes = all(root);
 
         // Frame the nodes, but never less than the first ring, so the host stays the
@@ -152,12 +230,28 @@
                 if (c.cable) { hits.push({ d, child: c }); }
             }
         }
-        for (const { d, child } of hits) {
+        // Every other path into a dock: the USB 3 and USB 2 halves of its hubs, from the controllers Windows lists
+        // them under. They all run in the dock's one cable.
+        const byId = new Map(nodes.map(n => [n.id, n]));
+        for (const c of nodes.filter(n => n.paths)) {
+            c.paths.forEach((path, i) => {
+                const from = byId.get(path.from);
+                if (!from || !c.parent) { return; }
+                // Wires either side of the cable's centre line, inside its halo first.
+                const offset = (i % 2 ? 1 : -1) * (5 + 4 * Math.floor(i / 2));
+                const d = dockPath(from, c, i - (c.paths.length - 1) / 2, offset);
+                el('path', { d, class: `topo-edge topo-dock-path topo-speed-${speedTier({ linkBits: path.linkBits, gen: from.gen })}` }, edges);
+                hits.push({ d, title: `${path.description}\nOne of the paths inside the cable to ${c.label}` });
+            });
+        }
+        for (const { d, child, title } of hits) {
             const hit = el('path', { d, class: 'topo-edge-hit', tabindex: '0' }, edges);
-            el('title', {}, hit).textContent = `USB4 cable to ${child.label}\n${child.cable.description}`;
+            el('title', {}, hit).textContent = title ?? `USB4 cable to ${child.label}\n${child.cable.description}`;
         }
         const legend = document.getElementById('topo-cable-legend');
-        if (legend) { legend.hidden = hits.length === 0; }
+        if (legend) { legend.hidden = !hits.some(h => h.child); }
+        const boxLegend = document.getElementById('topo-dock-legend');
+        if (boxLegend) { boxLegend.hidden = !nodes.some(n => n.box); }
 
         for (const n of nodes) {
             const r = NODE_RADIUS[n.depth] ?? DEVICE_RADIUS;
@@ -168,16 +262,27 @@
                 'data-id': n.id,
             }, svg);
             el('title', {}, g).textContent = `${n.label}\n${n.detail}`;
-            el('circle', { r, class: 'topo-disc' }, g);
+            // A dock is a box: everything behind it, however Windows reaches it, is inside that one box.
+            const half = n.box ? BOX.h / 2 : r;
+            if (n.box) {
+                el('rect', { x: -BOX.w / 2, y: -BOX.h / 2, width: BOX.w, height: BOX.h, rx: 10, class: 'topo-disc topo-box' }, g);
+            } else {
+                el('circle', { r, class: 'topo-disc' }, g);
+            }
             const icon = r * 1.15;
             el('use', { href: `#${n.icon}`, x: -icon / 2, y: -icon / 2, width: icon, height: icon, class: 'topo-icon' }, g);
 
-            const text = el('text', { y: r + 15, class: 'topo-label' }, g);
+            const text = el('text', { y: half + 15, class: 'topo-label' }, g);
             const lines = wrap(n.label);
             lines.forEach((line, i) => {
                 el('tspan', { x: 0, dy: i === 0 ? 0 : 13 }, text).textContent = line;
             });
-            g.dataset.rateY = r + 15 + lines.length * 13;
+            let below = half + 15 + lines.length * 13;
+            if (n.carries?.length) {
+                el('text', { y: below, class: 'topo-carries' }, g).textContent = n.carries.join(' · ');
+                below += 13;
+            }
+            g.dataset.rateY = below;
         }
 
         canvas.replaceChildren(svg);
@@ -324,7 +429,8 @@
     // The switch only matters when some controller has nothing plugged in: say how many, and grey it
     // out when there are none (otherwise it looks broken on a PC where every port is in use).
     function updateEmptySwitch() {
-        const emptyCount = (data.children || []).filter(c => !c.children || c.children.length === 0).length;
+        const feeding = feeders(data);
+        const emptyCount = (data.children || []).filter(c => (!c.children || c.children.length === 0) && !feeding.has(c.id)).length;
         const emptyLabel = document.querySelector('label[for="topo-show-empty"]');
         if (emptyLabel) {
             emptyLabel.textContent = `Show empty controllers (${emptyCount})`;

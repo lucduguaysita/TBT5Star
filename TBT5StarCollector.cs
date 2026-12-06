@@ -20,8 +20,14 @@ namespace TBT5Star
             /// <summary>Windows' problem code ("Code 43" in Device Manager); 0 when the device works.</summary>
             public uint Problem { get; init; }
 
-            /// <summary>USB devices: the parent hub's port number. 0 otherwise.</summary>
+            /// <summary>USB devices: the parent hub's port number. PCI devices: (device &lt;&lt; 16) | function. 0 otherwise.</summary>
             public uint Address { get; init; }
+
+            /// <summary>PCI devices: the bus number. 0 otherwise.</summary>
+            public uint BusNumber { get; init; }
+
+            /// <summary>Windows' ContainerId: the same for every part of one physical device. Null for the computer's own parts.</summary>
+            public Guid? ContainerId { get; init; }
 
             /// <summary>PCI devices: current link speed code (1 = 2.5 GT/s … 6 = 64 GT/s) and lane count. 0 otherwise.</summary>
             public uint PciLinkSpeed { get; init; }
@@ -100,6 +106,7 @@ namespace TBT5Star
             List<Node> all = [];
             Flatten(root, all);
 
+            List<Node> usb4Hosts = all.Where(n => GenerationOf(n) == UsbGeneration.Usb4).ToList();
             List<UsbController> controllers = all
                 .Select(n => (Node: n, Generation: GenerationOf(n)))
                 .Where(x => x.Generation is not null)
@@ -109,7 +116,8 @@ namespace TBT5Star
                     x.Node.Id,
                     IsTunneled(x.Node),
                     VisibleChildren(x.Node),
-                    LookedUp(x.Node)))
+                    LookedUp(x.Node),
+                    x.Generation == UsbGeneration.Usb4 ? null : CompanionHost(x.Node, usb4Hosts)?.Id))
                 .OrderByDescending(c => c.Generation)
                 .ThenBy(c => c.IsTunneled)
                 .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
@@ -151,7 +159,8 @@ namespace TBT5Star
                 foreach (UsbController c in group)
                 {
                     output.WriteLine();
-                    output.WriteLine($"{c.Name}{(c.IsTunneled ? "  (tunneled over USB4)" : string.Empty)}");
+                    output.WriteLine($"{c.Name}{(c.IsTunneled ? "  (tunneled over USB4)" : string.Empty)}"
+                        + (c.Usb4HostId is null ? string.Empty : "  (carries the USB 3 tunnels of a USB4 host router)"));
                     WriteTree(output, c.Devices, string.Empty);
                 }
             }
@@ -176,7 +185,9 @@ namespace TBT5Star
                 bool last = i == devices.Count - 1;
                 string roles = d.Roles.Count > 0 ? $"  [{string.Join(", ", d.Roles)}]" : string.Empty;
                 string link = d.Link is null ? string.Empty : $"  <{d.Link.Label}, up to {LinkSpeeds.Format(d.Link)}>";
-                output.WriteLine($"{indent}{(last ? "`-- " : "+-- ")}{d.Kind}: {d.Name}{roles}{link}");
+                // Hubs and routers: their ContainerId, which is how the topology finds the parts of one dock.
+                string container = d.ContainerId is { } c && d.Kind is "Hub" or "USB4 / Thunderbolt router" ? $"  {{container {c:D}}}" : string.Empty;
+                output.WriteLine($"{indent}{(last ? "`-- " : "+-- ")}{d.Kind}: {d.Name}{roles}{link}{container}");
                 WriteTree(output, d.Children, indent + (last ? "    " : "|   "));
             }
         }
@@ -198,6 +209,14 @@ namespace TBT5Star
             if (n.ServiceIs("usbuhci") || n.ServiceIs("usbohci")) { return UsbGeneration.Usb1; }
             return null;
         }
+
+        // The USB 3 tunnels of a USB4 host router come out of an xHCI that is another function of the same PCI device
+        // (Intel: 00:0D.0 is the xHCI, 00:0D.2 the host router; AMD and discrete Thunderbolt controllers do the same).
+        private static Node? CompanionHost(Node xhci, List<Node> usb4Hosts) =>
+            xhci.Enumerator != "PCI" || xhci.Address == 0 && xhci.BusNumber == 0
+                ? null
+                : usb4Hosts.FirstOrDefault(h => h.Enumerator == "PCI" && h.BusNumber == xhci.BusNumber
+                    && h.Address >> 16 == xhci.Address >> 16 && h.Address != xhci.Address);
 
         private static bool IsExternalPci(Node n) =>
             n.Enumerator == "PCI" && n.RemovalPolicy == NativeMethods.RemovalPolicyExpectSurpriseRemoval;
@@ -281,7 +300,7 @@ namespace TBT5Star
             DeviceCategory category = DeviceClassifier.Guess(
                 n.Name, n.Class, n.Service, GenerationOf(n) is not null, roles);
 
-            return new UsbDevice(kind, DisplayName(n), n.Id, [.. roles], children, category, meters, LinkOf(n), LookedUp(n), (int)n.Problem);
+            return new UsbDevice(kind, DisplayName(n), n.Id, [.. roles], children, category, meters, LinkOf(n), LookedUp(n), (int)n.Problem, n.ContainerId);
         }
 
         // What to call a device on screen: Windows' name, unless it's a generic one ("Generic USB Hub") and the
@@ -405,7 +424,9 @@ namespace TBT5Star
                 Node node = new()
                 {
                     Id = id,
-                    Address = isUsb ? GetUInt32(inst, NativeMethods.Address) : 0,
+                    Address = isUsb || isPci ? GetUInt32(inst, NativeMethods.Address) : 0,
+                    BusNumber = isPci ? GetUInt32(inst, NativeMethods.BusNumber) : 0,
+                    ContainerId = isUsb || isPci || isUsb4 ? GetContainer(inst) : null,
                     PciLinkSpeed = isPci ? GetUInt32(inst, NativeMethods.PciCurrentLinkSpeed) : 0,
                     PciLinkWidth = isPci ? GetUInt32(inst, NativeMethods.PciCurrentLinkWidth) : 0,
                     Usb4LinkSpeed = isUsb4 ? GetUInt32(inst, NativeMethods.Usb4CurrentLinkSpeed) : 0,
@@ -459,6 +480,21 @@ namespace TBT5Star
                 return raw is null ? string.Empty : Encoding.Unicode.GetString(raw).TrimEnd('\0');
             }
 
+            // The computer's own devices share a "null" container ({00000000-0000-0000-ffff-ffffffffffff}): that groups nothing.
+            private static readonly Guid NullContainer = new("00000000-0000-0000-ffff-ffffffffffff");
+
+            private static Guid? GetContainer(uint inst)
+            {
+                byte[]? raw = GetRaw(inst, in NativeMethods.ContainerId);
+                if (raw is not { Length: 16 })
+                {
+                    return null;
+                }
+
+                Guid id = new(raw);
+                return id == NullContainer || id == Guid.Empty ? null : id;
+            }
+
             private static uint GetUInt32(uint inst, in NativeMethods.DevPropKey key)
             {
                 byte[]? raw = GetRaw(inst, in key);
@@ -492,6 +528,10 @@ namespace TBT5Star
 
             // DEVPKEY_Device_Address: for a USB device, the hub port it is plugged into.
             public static readonly DevPropKey Address = new(DeviceFmtid, 30);
+            public static readonly DevPropKey BusNumber = new(DeviceFmtid, 23);
+
+            // DEVPKEY_Device_ContainerId: one id for all the parts of one physical device.
+            public static readonly DevPropKey ContainerId = new(new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"), 2);
 
             // DEVPKEY_PciDevice_CurrentLinkSpeed / CurrentLinkWidth.
             private static readonly Guid PciFmtid = new("3ab22e31-8264-4b4e-9af5-a8d2d8e33e62");

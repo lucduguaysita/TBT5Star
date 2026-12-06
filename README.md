@@ -18,7 +18,11 @@ question is usually *"is this running as fast as it should, and if not, why?"*
 - **Topology**: a star diagram centred on the computer. Lines are coloured by negotiated link speed, from red
   (USB 1.x, 12 Mbit/s) to blue (above 20 Gbit/s); live read / write rates, drive temperature and throttling
   appear under each device. Cables Windows' USB4 driver identified are highlighted (amber when they hold the
-  link back), Thunderbolt 3 devices included; hover one for what it is. Drag to pan, scroll to zoom.
+  link back), Thunderbolt 3 devices included; hover one for what it is. A USB4 / Thunderbolt dock is one box:
+  Windows lists its USB 3 hub under the xHCI that carries the USB4 port's USB 3 tunnels and the USB 2 half of that
+  hub under the chipset's xHCI, so each of those is drawn as a wire inside the dock's cable, and everything plugged
+  into the dock hangs off the box, however Windows reaches it. The xHCI that carries the USB 3 tunnels is labelled
+  *USB 3.x controller (USB4 tunnels)* and sits beside the USB4 host router it belongs to. Drag to pan, scroll to zoom.
 - **Throughput**: live charts (last minute or last 5 minutes) for every measurable storage device and network
   adapter, and summed per dock / hub / controller, against the link's theoretical maximum, with the drives'
   I/O operations per second (IOPS) on a second scale.
@@ -32,6 +36,13 @@ question is usually *"is this running as fast as it should, and if not, why?"*
 - **Monitors on docks**: the monitors plugged into each USB4 / Thunderbolt dock, under that dock and in the
   topology, with their resolution, refresh rate and the DisplayPort tunnel bandwidth they reserve
   (administrator).
+- **USB-C power (experimental)**: whether the PC is on external power and how fast its battery is charging. Run
+  as administrator, each USB-C port as Windows' USB Connector Manager reports it: what is plugged in, everything
+  the charger or dock offers through USB Power Delivery (e.g. *5 V · 3 A; 9 V · 3 A; 15 V · 3 A; 20 V · 3.25 A,
+  up to 65 W*, PPS and EPR included), whether a contract was negotiated and its voltage and current, the charging
+  state ("charging slowly" flagged), power and data roles, and alternate modes (DisplayPort, Thunderbolt).
+  Windows only reports these when something changes, so they appear for chargers and devices plugged in while
+  TBT5Star runs.
 - **Drive temperature**: current temperature, coloured against the drive's own warning and critical limits.
 - **Thermal throttling**: for NVMe drives Windows talks to directly (SSDs in USB4 / Thunderbolt enclosures),
   whether the drive is throttling right now, and its lifetime throttle counters.
@@ -45,9 +56,20 @@ question is usually *"is this running as fast as it should, and if not, why?"*
   80/120G USB Controller [Barlow Ridge]*).
 - **Light and dark**: follows the Windows setting, or pick one from the menu bar.
 
-Everything works **without administrator rights**, except the USB4 cable and link details, which Windows only
-gives an administrator. The shield menu in the menu bar can restart TBT5Star as administrator, or always start
-it that way.
+Everything works **without administrator rights**, except the USB4 cable and link details and the USB-C power
+details, which Windows only gives an administrator. The shield menu in the menu bar can restart TBT5Star as
+administrator, or always start it that way.
+
+## What's new in 1.3.1
+
+- **USB-C power (experimental)**: whether the PC is on external power and how fast its battery charges. Run as
+  administrator, on PCs whose USB-C ports Windows manages itself (most laptops), each port's Power Delivery
+  picture: what the charger or dock offers, the contract negotiated, the charging state ("charging slowly"
+  flagged), power and data roles, and alternate modes. On PCs whose USB-C ports are run by firmware alone (many
+  desktops), TBT5Star says Windows can't see it. `--pd` prints it to the console.
+- **A dock is one box in the topology**: the USB 3 and USB 2 halves of a USB4 / Thunderbolt dock's hub, which
+  Windows lists under two different controllers, are drawn as wires inside the dock's cable, and the xHCI that
+  carries the USB4 port's USB 3 tunnels sits beside its USB4 host router.
 
 ## What's new in 1.3.0
 
@@ -159,6 +181,7 @@ needed on the target PC.
 | `--page=/Topology` | Open on a given page (`/Topology`, `/Throughput`, `/Events`) instead of the device list. |
 | `--collect` | Print the USB tree as text to the console and exit, without opening the window. |
 | `--usb4` | Print each USB4 / Thunderbolt link with its cable details and errors (run from an elevated prompt). `--usb4=trace.etl` reads a saved trace instead. |
+| `--pd` | Listen to the USB-C power events for 60 seconds (unplug and plug back a charger or dock meanwhile), then print each port's offers, contract and charging state, and every event received (run from an elevated prompt). `--pd=trace.etl` reads a saved trace instead. |
 | `--admin` | Start with administrator rights (asks through the UAC prompt; if declined, starts normally). |
 
 ## How it works
@@ -174,6 +197,8 @@ random port on `127.0.0.1`, and a WebView2 control shows the pages. Nothing is r
 | USB4 link speed and width | Properties the USB4 driver sets on each router (`{5DF7E321-1C1B-4CE2-B4FA-55F4A5BC2CB6}`, 20 and 21; undocumented) |
 | USB4 cable, supported speeds, link errors (administrator) | The USB4 driver's trace events (`Microsoft.Windows.USB.USB4.DeviceRouter` / `.HostRouter`), read for under a second with [TraceEvent](https://www.nuget.org/packages/Microsoft.Diagnostics.Tracing.TraceEvent) |
 | Cable e-marker speed, plug orientation (administrator, Intel chips) | The same events' `CableInfo` value: a raw register of the dock's or device's Thunderbolt chip, decoded as the status word its USB-C (PD) controller hands it (layout as in Linux `tps6598x.h`; undocumented by Microsoft) |
+| USB-C attach, Power Delivery offers, contract, charging state (administrator) | The USB Connector Manager's trace events (`Microsoft.Windows.UCM.ClassExtension` `{11434984-9AB6-57F0-FC34-DF79EA15C255}` and `.PolicyManager` `{3BABE443-EBD4-4CCE-80D7-20F880C7550E}`, in `UcmCx.sys`; undocumented), listened to for as long as TBT5Star runs |
+| On external power, battery charge rate | `CallNtPowerInformation(SystemBatteryState)` |
 | Monitors and how they are connected | Windows' display configuration (`QueryDisplayConfig`), matched to docks through the USB4 driver's DisplayPort tunnels |
 | Disk throughput | Disk performance counters (`IOCTL_DISK_PERFORMANCE`) |
 | Network throughput | The adapter's statistics |
@@ -200,6 +225,15 @@ being safely removed.
   documented. The e-marker's own identity (vendor, product, 3 A / 5 A rating) isn't available at all: Windows
   never passes it to the USB4 driver.
 
+- USB-C power details come only from ports Windows manages itself through its UCSI or TCPCI driver (most laptops;
+  many desktops and Thunderbolt add-in cards have none; TBT5Star says so when Windows' USB Connector Manager isn't
+  loaded), and only for changes made while TBT5Star runs: Windows can't be asked for the current
+  state. The events are undocumented; the contract shown is the one the power policy hands to Windows' charging
+  driver, in units inferred as millivolts and milliamperes, and only for ports the PC charges from. Each port is named
+  by Windows' connector number, not matched to a physical port. The cable's own Power Delivery identity (e-marker
+  3 A / 5 A rating, vendor) isn't logged by these drivers. The raw events are listed in the section, so a wrong
+  reading can be checked.
+
 ## Project layout
 
 | Path | Contents |
@@ -212,6 +246,7 @@ being safely removed.
 | `Elevation.cs`, `AppSettings.cs` | Restarting as administrator, and the saved "always start as administrator" setting |
 | `ThroughputProbes.cs`, `ThroughputMonitor.cs` | Throughput, temperature and throttling sampling |
 | `DeviceWatcher.cs`, `DeviceLog.cs`, `LiveEvents.cs` | Plug / unplug detection, the event log, live updates to the pages |
+| `PowerDelivery.cs` | USB-C power: Power Delivery offers and contracts from the USB Connector Manager's trace events (administrator), battery state |
 | `Displays.cs` | Monitors, and which dock each is plugged into |
 | `HardwareIds.cs`, `Resources/` | Name lookups in `usb.ids` / `pci.ids` |
 | `Pages/`, `wwwroot/` | The pages, scripts and styles |

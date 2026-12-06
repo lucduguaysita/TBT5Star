@@ -15,8 +15,9 @@ namespace TBT5Star.Tests
             IReadOnlyList<MeterSource>? meters = null,
             IReadOnlyList<string>? roles = null,
             string? windowsName = null,
-            int problem = 0) =>
-            new(kind, name, instanceId, roles ?? [], children ?? [], category, meters ?? [], link, windowsName, problem);
+            int problem = 0,
+            Guid? container = null) =>
+            new(kind, name, instanceId, roles ?? [], children ?? [], category, meters ?? [], link, windowsName, problem, container);
 
         public static UsbController Controller(
             UsbGeneration generation, string instanceId, params UsbDevice[] devices) =>
