@@ -258,6 +258,11 @@ being safely removed.
 Bug reports from other docks and enclosures, and pull requests, are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
+## Privacy
+
+TBT5Star respects your privacy.
+
+For details, see our [Privacy Statement](PRIVACY.md).
 ## License
 
 TBT5Star is released under the [MIT License](LICENSE). © 2026 LD
